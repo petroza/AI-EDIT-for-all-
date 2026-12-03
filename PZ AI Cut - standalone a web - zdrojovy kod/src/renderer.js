@@ -702,6 +702,7 @@ const commands = {
   reframe45: () => reframeTo(4, 5, 1080, 1350),
   reframe11: () => reframeTo(1, 1, 1080, 1080),
   reframeAll: () => reframeAll(),
+  framingReview: () => framingReview(),
   exportSocial: () => exportSocial(),
   captionStyle: () => require('./ui/captionstyle').openCaptionStyle(app),
   headline: () => require('./ui/captionstyle').openCaptionStyle(app, true),
@@ -1311,8 +1312,28 @@ function reframeTo(num, den, width, height) {
   }
   app.status(`Auto Reframe to ${num}:${den} (camera cuts and faces)…`);
   const run = window.__pzReframe ? window.__pzReframe(s, num, den, width, height) : api.reframeSequence({ sequence: s.id, num, den, width, height });
-  run.then((r) => { app.status(''); app.toast(`Created sequence “${r.name}” (${width}×${height}) · ${r.shots} shots, face found in ${r.facesFound}`); app.timeline.zoomFit(); })
+  run.then((r) => { app.status(''); app.toast(LL(`Created sequence “${r.name}” (${width}×${height}) · ${r.shots} shots, face found in ${r.facesFound}. Check: Sequence → Auto Reframe → Check Framing per Shot…`, `Vytvořena sekvence „${r.name}“ (${width}×${height}) · záběrů ${r.shots}, obličej v ${r.facesFound}. Kontrola: Sekvence → Auto Reframe → Kontrola výřezu po záběrech…`)); app.timeline.zoomFit(); })
     .catch((e) => { app.status(''); app.toast(e.message, true); });
+}
+/** Kontrola výřezu po záběrech: mřížka záběrů sekvence, výřez na osobu / celý záběr / dva lidé (src/ui/framing-review.js). */
+function framingReview() {
+  const s = app.seq(); if (!s) { app.status(LL('Open a sequence first', 'Nejdřív otevři sekvenci')); return; }
+  require('./ui/framing-review').openFramingReview(app, {
+    // snímek zdroje uprostřed záběru (desktop ffmpeg s mezipamětí, web přes <video>)
+    thumb: async (m, t) => {
+      const f = await media.thumbnail(media.WEB ? m.path : (importer.playPath(m) || m.path), Math.round(t * 10) / 10, 480);
+      return pathToFileURL(f).href;
+    },
+    // tváře pro výchozí rozdělení na dva lidi (MediaPipe jako Auto Reframe; offline = bez tváří, okna na třetinách)
+    faces: async (img) => {
+      const RF = require('../web/ai/reframe');
+      await Promise.race([RF.detector(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000))]);
+      const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      const cv = document.createElement('canvas'); cv.width = iw; cv.height = ih;
+      cv.getContext('2d').drawImage(img, 0, 0);
+      return (await RF.facesIn(cv)).map((f) => ({ x: f.x / iw, y: f.y / ih, w: f.w / iw }));
+    },
+  });
 }
 /** Všechny formáty pro sítě z jedné sekvence 16:9 – postupně 9:16, 4:5, 1:1 (každý jako nová sekvence). */
 async function reframeAll() {
@@ -1415,7 +1436,7 @@ function socialGuide() {
     ['Import', 'Soubor → Importovat, nebo přetáhni video do okna. ' + (window.__pzASR ? (window.__pzASR.auto ? '<b>Řeč se přepíše sama hned po importu</b> – v tomto počítači, bez AI. Průběh vidíš u klipu a v záložce <b>Přepis</b> vedle panelu Projekt.' : 'Přepis spustíš pravým klikem na klip → <b>Přepsat řeč</b>.') : '')],
     ['Najdi výrok', 'V záložce <b>Přepis</b> hledej slovo (Ctrl+F) a klikni na větu – nastaví se začátek a konec úseku (Shift+klik přidá další věty). Pak tlačítko <b>Vložit…</b> pod přepisem (do nové sekvence, na konec nebo na hlavu).'],
     ['Střih s AI', 'V panelu AI (vpravo) napiš zadání nebo klikni na rychlou akci – třeba <b>Upoutávka</b>. Stopáž a formát vybereš pod ní. AI postaví <b>novou</b> sekvenci, původní zůstane.'],
-    ['Formát pro sítě', '<b>Sekvence → Auto Reframe sekvence</b> – 9:16, 4:5, 1:1 nebo <b>Všechny formáty</b> najednou. Výřez sleduje obličej (v širokém záběru toho, kdo mluví), titulky se přeskládají.'],
+    ['Formát pro sítě', '<b>Sekvence → Auto Reframe sekvence</b> – 9:16, 4:5, 1:1 nebo <b>Všechny formáty</b> najednou. Výřez sleduje obličej (v širokém záběru toho, kdo mluví), titulky se přeskládají. <b>Kontrola výřezu po záběrech…</b> ve stejné nabídce ukáže všechny záběry – klikni na osobu, nebo zvol celý záběr / dva lidé.'],
     ['Titulky', '<b>Sekvence → Titulky → Vytvořit titulky z přepisu</b> (nebo tlačítko v okně Text v obraze). Bez AI.'],
     ['Text v obraze', '<b>Aa</b> u stopy titulků (nebo Sekvence → Titulky): nadpis nahoře, řádky, velikost, výška, barva, podklad a <b>zvýraznění vyslovovaného slova</b>. Titulek přepíšeš kliknutím na něj.'],
     ['Kontrola', 'U 9:16 tlačítko <b>Bezpečné zóny</b> v monitoru ukáže, co na telefonu zakryje Instagram / TikTok. ' + (media.WEB ? 'Poslechni místa střihů – na webu jsou přibližná.' : 'Před exportem si střih jednou celý poslechni.')],
@@ -1424,7 +1445,7 @@ function socialGuide() {
     ['Import', 'File → Import, or drop the video into the window. ' + (window.__pzASR ? (window.__pzASR.auto ? '<b>Speech is transcribed automatically right after import</b> – on this computer, without AI. You see the progress on the clip and on the <b>Transcript</b> tab next to the Project panel.' : 'Start the transcript with a right-click on the clip → <b>Transcribe Speech</b>.') : '')],
     ['Find the quote', 'On the <b>Transcript</b> tab search for a word (Ctrl+F) and click a sentence – it sets the start and end of the part (Shift+click adds more). Then the <b>Insert…</b> button under the transcript (into a new sequence, at the end or at the playhead).'],
     ['Edit with AI', 'In the AI panel (right) write a task or click a quick action – e.g. <b>Teaser</b>. Pick the length and format below it. The AI builds a <b>new</b> sequence; the original stays.'],
-    ['Social format', '<b>Sequence → Auto Reframe Sequence</b> – 9:16, 4:5, 1:1 or <b>All Social Formats</b> at once. The crop follows the face (the speaker in wide shots); captions are re-laid out.'],
+    ['Social format', '<b>Sequence → Auto Reframe Sequence</b> – 9:16, 4:5, 1:1 or <b>All Social Formats</b> at once. The crop follows the face (the speaker in wide shots); captions are re-laid out. <b>Check Framing per Shot…</b> in the same menu shows every shot – click a person, or use the whole shot / two people.'],
     ['Captions', '<b>Sequence → Captions → Create Captions from Transcript</b> (or the button in the Text on video window). No AI needed.'],
     ['Text on video', '<b>Aa</b> on the caption track (or Sequence → Captions): headline at the top, lines, size, height, colour, background and <b>highlighting of the spoken word</b>. Click a caption to rewrite it.'],
     ['Check', 'For 9:16 the <b>Safe zones</b> button in the monitor shows what Instagram / TikTok cover on a phone. ' + (media.WEB ? 'Listen to the cut points – on the web they are approximate.' : 'Listen to the whole edit once before exporting.')],

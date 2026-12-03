@@ -4,6 +4,7 @@
  * Cross Dissolve, Dip to Black/White, vypálené titulky. Zvuk: všechny stopy, hlasitost, prolnutí,
  * volitelně normalizace hlasitosti (EBU R128 / ITU BS.1770). Soubor se zapisuje průběžně na disk uživatele. */
 const CL = require('../src/core/captionlayout');
+const FR = require('../src/core/framing');
 const vfs = require('./shims/vfs');
 const { clipEnd } = require('../src/core/model');
 const { dbToGain, audioBlocks } = require('../src/core/util');
@@ -44,6 +45,8 @@ function crossAt(seq, t) {
 }
 function drawClip(ctx, frame, clip, m, W, H, alpha) {
   const iw = (m && m.width) || W, ih = (m && m.height) || H;
+  // celý záběr s rozmazaným pozadím / dvě osoby nad sebou (Kontrola výřezu po záběrech); otočené video z mobilu běžně
+  if (!(m && m.rotation) && FR.drawFramed(ctx, frame, frame.displayWidth || iw, frame.displayHeight || ih, clip, W, H, alpha)) { ctx.globalAlpha = 1; return; }
   const base = clip.fit === 'cover' ? Math.max(W / iw, H / ih) : Math.min(W / iw, H / ih);
   const k = base * (clip.scale || 1);
   const sw = iw * k, sh = ih * k;

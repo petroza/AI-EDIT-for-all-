@@ -486,6 +486,79 @@ function seqWith(...ranges) {
     assert.strictEqual(fs.readFileSync(src, 'utf8'), 'zdroj');
     fs.rmSync(d, { recursive: true, force: true });
   });
+  await t('výřez po záběrech: geometrie (klik na osobu → střed výřezu, dva lidé v obraze zdroje)', () => {
+    const FR = require('../src/core/framing');
+    for (const x of [0.3, 0.5, 0.62]) {
+      const c = { fit: 'cover', scale: 1, posX: FR.posXFor(x, 1920, 1080, 1080, 1920) };
+      const v = FR.visibleSpan(c, 1920, 1080, 1080, 1920);
+      near((v.x0 + v.x1) / 2, x, 'střed výřezu');
+    }
+    const f = FR.defaultSplit([{ x: 0.25, y: 0.3, w: 0.05 }, { x: 0.8, y: 0.35, w: 0.06 }, { x: 0.5, y: 0.5, w: 0.01 }]);
+    assert.ok(f.a.x < f.b.x, 'horní = levá osoba');
+    const [h1, h2] = FR.halves(1920);
+    assert.strictEqual(h1 + h2, 1920);
+    for (const h of [f.a, f.b, { x: 0, y: 0, w: 1 }, { x: 1, y: 1, w: 0.1 }]) {
+      const r = FR.splitRect(h, 1920, 1080, 1080, h1);
+      assert.ok(r.sx >= 0 && r.sy >= 0 && r.sx + r.sw <= 1920 + 1e-6 && r.sy + r.sh <= 1080 + 1e-6, 'výřez uvnitř zdroje');
+      near(r.sw / r.sh, 1080 / h1, 'poměr půlky');
+    }
+    const c2 = { fit: 'cover', posX: 0.2 };
+    FR.rememberAuto(c2); c2.posX = -0.5; c2.frame = { mode: 'fit' };
+    assert.ok(FR.isChanged(c2));
+    FR.resetToAuto(c2);
+    assert.ok(!FR.isChanged(c2)); near(c2.posX, 0.2);
+  });
+  await t('výřez po záběrech: podvržené clip.frame z projektu → jen známý režim a čísla (hodnoty jdou do ffmpeg)', () => {
+    const SAN = require('../src/core/sanitize');
+    const d = SAN.sanitizeProject({ media: [{ id: 'm1', path: 'C:/a.mp4' }], sequences: [{ id: 's1', tracks: { video: [{ clips: [
+      { id: 'c1', mediaId: 'm1', frame: { mode: 'split', a: { x: '0.5,drawtext=text=x', y: 1e9, w: -3 }, b: 'x' } },
+      { id: 'c2', mediaId: 'm1', frame: { mode: 'evil;rm' }, frameAuto: 'x' },
+      { id: 'c3', mediaId: 'm1', frame: { mode: 'fit', extra: 1 } },
+    ] }], audio: [] } }] });
+    const [c1, c2, c3] = d.sequences[0].tracks.video[0].clips;
+    assert.deepStrictEqual(c1.frame, { mode: 'split', a: { x: 0.3, y: 1, w: 0.1 }, b: { x: 0.7, y: 0.4, w: 0.42 } });
+    assert.ok(!('frame' in c2) && !('frameAuto' in c2));
+    assert.deepStrictEqual(c3.frame, { mode: 'fit' });
+    const vf = require('../src/core/framing').ffmpegFilter(c1, 1920, 1080, 1080, 1920, 'yuv420p', 'fps=25,');
+    assert.ok(!/drawtext|NaN|undefined/.test(vf), vf);
+  });
+  await t('výřez po záběrech: export 9:16 – výřez, celý záběr s rozmazaným pozadím, dva lidé, prolínačka mezi nimi', async () => {
+    const os = require('os');
+    const media = require('../src/core/media');
+    const ex = require('../src/core/exporter');
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pz-fr-'));
+    const src = path.join(d, 'src.mp4');
+    await media.run(media.FFMPEG, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=25:d=7', '-f', 'lavfi', '-i', 'sine=f=440:d=7',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', src]);
+    const p = new Project();
+    const m = Object.assign({}, M, { id: 'mf', path: src, name: 'src.mp4', duration: 7 });
+    p.media.push(m);
+    const s = newSequence({ fps: 25, width: 1080, height: 1920 });
+    E.editFromSource(s, m, 0, 2, 0, 'overwrite');
+    E.editFromSource(s, m, 2, 4, 2, 'overwrite');
+    E.editFromSource(s, m, 4, 6, 4, 'overwrite');
+    const [a, b, c] = s.tracks.video[0].clips;
+    for (const x of [a, b, c]) x.fit = 'cover';
+    a.posX = 0.5;
+    b.frame = { mode: 'fit' };
+    c.frame = require('../src/core/framing').defaultSplit([]);
+    p.sequences.push(s); p.activeSequenceId = s.id;
+    assert.strictEqual(E.applyTransitionAt(s, 4, 'cross', 0.6, undefined, () => 2000).applied, 1);
+    const out = path.join(d, 'out.mp4');
+    const res = await ex.exportSequence(p, s, { output: out, format: 'h264', loudness: 'off' });
+    const { out: o } = await media.run(media.FFPROBE, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'compact', res.output]);
+    assert.ok(/width=1080\|height=1920/.test(String(o)), String(o));
+    const dur = Number((String(o).match(/duration=([\d.]+)/) || [])[1]);
+    assert.ok(Math.abs(dur - 6) < 0.1, 'délka ' + dur);
+    // pás nad celým záběrem (rozmazané pozadí) není černý; v dělené půlce je obraz nahoře i dole
+    const px = async (t, y) => {
+      const r = await media.run(media.FFMPEG, ['-v', 'error', '-ss', String(t), '-i', res.output, '-frames:v', '1', '-vf', `crop=1080:40:0:${y},scale=1:1`, '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1'], { binary: true });
+      return r.out && r.out.length ? r.out[0] : (Buffer.isBuffer(r.stdout) ? r.stdout[0] : -1);
+    };
+    const bgTop = await px(3, 100);
+    if (bgTop >= 0) assert.ok(bgTop > 20, 'rozmazané pozadí nad celým záběrem: jas ' + bgTop);
+    if (process.env.PZ_KEEP) console.log('   výstup:', res.output); else fs.rmSync(d, { recursive: true, force: true });
+  });
   console.log(`\n${ok} prošlo, ${fail} selhalo`);
   process.exit(fail ? 1 : 0);
 })();

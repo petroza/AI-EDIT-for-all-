@@ -104,6 +104,36 @@ ol.guide li > b { display: block; color: #fff; }
 ol.guide li span b { color: #fff; }
 ol.guide li span { color: #c9c9d2; }
 .monitor-still { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; display: none; pointer-events: none; }
+/* Kontrola výřezu po záběrech */
+.fr-review { position: fixed; inset: 18px; z-index: 950; display: flex; flex-direction: column; background: #1f1e26; border: 1px solid #3a3846; border-radius: 4px; box-shadow: 0 16px 50px rgba(0,0,0,.6); color: #ecebf3; font: 12px "Segoe UI", system-ui, sans-serif; }
+.fr-head { position: relative; padding: 12px 44px 10px 16px; border-bottom: 1px solid #34323f; }
+.fr-head b { font-size: 15px; }
+.fr-sub { color: #a5a3b5; }
+.fr-help { color: #a5a3b5; margin-top: 4px; max-width: 1100px; line-height: 1.45; }
+.fr-x { position: absolute; right: 10px; top: 8px; width: 28px; height: 28px; font-size: 18px; background: none; border: none; color: #ecebf3; cursor: pointer; }
+.fr-grid { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 12px; align-content: flex-start; }
+.fr-card { background: #26252f; border: 1px solid #34323f; border-radius: 3px; padding: 8px; }
+.fr-card.changed { border-color: #8b5cf6; }
+.fr-top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.fr-top span { color: #a5a3b5; }
+.fr-st { margin-left: auto; font-style: normal; color: #a5a3b5; }
+.fr-card.changed .fr-st { color: #c4b5fd; }
+.fr-reset { background: none; border: 1px solid #3a3846; color: #ecebf3; border-radius: 2px; width: 24px; height: 22px; cursor: pointer; }
+.fr-pics { display: flex; gap: 8px; align-items: flex-start; }
+.fr-src { position: relative; cursor: crosshair; background: #000; outline: none; }
+.fr-src:focus-visible { box-shadow: 0 0 0 2px #8b5cf6; }
+.fr-src canvas { display: block; width: 100%; height: 100%; }
+.fr-load { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #77758a; }
+.fr-out { background: #000; }
+.fr-modes { display: flex; gap: 4px; margin-top: 6px; }
+.fr-modes button { height: 24px; padding: 0 9px; background: #302f3a; border: 1px solid #3a3846; color: #ecebf3; border-radius: 2px; cursor: pointer; font: 12px "Segoe UI", sans-serif; }
+.fr-modes button.on { background: #8b5cf6; border-color: #8b5cf6; }
+.fr-modes .fr-go { margin-left: auto; }
+.fr-foot { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-top: 1px solid #34323f; }
+.fr-foot .fr-sp { flex: 1; }
+.fr-foot button { height: 28px; padding: 0 14px; }
+.fr-count { color: #a5a3b5; }
+.monitor-fx { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; display: none; pointer-events: none; }
 /* nadpis nahoře (sítě) – stejně jako vypálený export */
 .title-overlay { position: absolute; left: 8%; right: 8%; top: 12%; text-align: center; color: #fff; font-family: "Segoe UI", Arial, sans-serif; font-weight: 800; line-height: 1.28; z-index: 5; display: none; pointer-events: none; }
 .title-overlay span { background: rgba(0,0,0,.82); padding: 0 .4em; white-space: pre; display: inline-block; }

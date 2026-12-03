@@ -51,6 +51,8 @@ function menuTemplate() {
         m('1:1 – Square', 'reframe11', undefined, false),
         '-',
         m('All Social Formats (9:16, 4:5, 1:1)', 'reframeAll', undefined, false),
+        '-',
+        m('Check Framing per Shot…', 'framingReview', undefined, false),
       ] },
       { label: 'Captions', submenu: [
         m('Create Captions from Transcript…', 'captionsFromTranscript', undefined, false),

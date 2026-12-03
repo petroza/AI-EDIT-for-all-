@@ -11,6 +11,7 @@ const { run, FFMPEG, CACHE, cfg } = require('./media');
 const { clipEnd, holdOf, holdInOf, vSrc } = require('./model');
 const { dbToGain, uid } = require('./util');
 const E = require('./edit');
+const FR = require('./framing');
 /** XDCAM HD422 jen ve standardních variantách (kontrolor S1: 1280×720 25p prošlo, vysílání ho nezná). */
 const xdcamOk = (seq) => (seq.width === 1920 && seq.height === 1080 && [25, 50].includes(seq.fps))
   || (seq.width === 1280 && seq.height === 720 && seq.fps === 50); // 29,97 / 59,94 ztrácelo snímky a mělo vadný index MXF (formáty S12)
@@ -74,9 +75,12 @@ function aSrc(m, i) { return m.audioStreams >= 2 && m.audioChannels === 1 ? `[${
 /** Přesné hledání ve zvuku: rychle na 3 s před, pak dekódováním na vzorek (formáty S12: MP3 15–20 ms ticha na začátku
  *  kusu, AAC posun 21 ms – kodér má předstih, který hledání na vstupu nezapočítá). */
 function aSeek(src, p) { const pre = Math.max(0, src - 3); return { args: ['-ss', pre.toFixed(4), '-i', p], trim: `atrim=start=${(src - pre).toFixed(6)},asetpts=PTS-STARTPTS,` }; }
-function videoFilter(seq, media, clip, pix = 'yuv420p') {
+function videoFilter(seq, media, clip, pix = 'yuv420p', tag = '') {
   const W = seq.width, H = seq.height;
   const iw = media.width || W, ih = media.height || H;
+  // celý záběr s rozmazaným pozadím / dvě osoby nad sebou (Kontrola výřezu po záběrech)
+  const special = FR.ffmpegFilter(clip, iw, ih, W, H, pix, `${media.interlaced ? 'bwdif=0:-1:0,' : ''}fps=${seq.fps},`, tag);
+  if (special) return special;
   const base = clip.fit === 'cover' ? Math.max(W / iw, H / ih) : Math.min(W / iw, H / ih);
   const k = base * (clip.scale || 1);
   const sw = Math.max(2, Math.round(iw * k / 2) * 2), sh = Math.max(2, Math.round(ih * k / 2) * 2);
@@ -342,7 +346,7 @@ async function exportSnapshot(project, seq, opts) {
       const p = `clip((T+${off})/${D},0,1)`;
       const pL = mL.still ? { pre: '0', trim: '' } : preroll(srcL), pR = mR.still ? { pre: '0', trim: '' } : preroll(srcR);
       await ff([...vIn(mL, pL), ...vIn(mR, pR),
-        '-filter_complex', `[0:v]${pL.trim}${videoFilter(seq, mL, L, V.pix)},setpts=PTS-STARTPTS[a];[1:v]${pR.trim}${videoFilter(seq, mR, R, V.pix)},setpts=PTS-STARTPTS[b];` +
+        '-filter_complex', `[0:v]${pL.trim}${videoFilter(seq, mL, L, V.pix, 'L')},setpts=PTS-STARTPTS[a];[1:v]${pR.trim}${videoFilter(seq, mR, R, V.pix, 'R')},setpts=PTS-STARTPTS[b];` +
           `[a][b]blend=all_expr='A*(1-${p})+B*${p}'[v]`,
         '-map', '[v]', '-frames:v', String(frames), ...segOut, file]);
     } else if (!s.clip) {

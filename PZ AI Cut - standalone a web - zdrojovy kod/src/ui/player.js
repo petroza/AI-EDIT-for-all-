@@ -3,6 +3,7 @@
 // další klip se předem nastaví na začátek, takže střih při přehrávání necukne. Zvuk přes WebAudio (hlasitost
 // i nad 0 dB, prolnutí). Hodiny = performance.now(), prvky se k nim jen dorovnávají.
 const CL = require('../core/captionlayout');
+const FR = require('../core/framing');
 const { pathToFileURL } = require('url');
 const { clipEnd, holdOf, holdInOf, vSrc } = require('../core/model');
 const { dbToGain } = require('../core/util');
@@ -74,6 +75,11 @@ class SeqPlayer {
     screen.insertBefore(this.still, this.caption);
     this.stillProvider = null;
     this.stillKey = '';
+    // speciální rámování záběru (celý záběr s rozmazaným pozadím, dvě osoby nad sebou): obraz kreslí canvas z video prvku
+    this.fx = document.createElement('canvas');
+    this.fx.className = 'monitor-fx';
+    screen.insertBefore(this.fx, this.still);
+    this.fxEl = null; this.fxClip = null;
     this.loop = this.loop.bind(this);
     this.lastReverse = 0;
   }
@@ -176,7 +182,7 @@ class SeqPlayer {
   layout(el, clip, seq) {
     const m = this.project.mediaById(clip.mediaId);
     const W = seq.width, H = seq.height, iw = (m && m.width) || W, ih = (m && m.height) || H;
-    const base = clip.fit === 'cover' ? Math.max(W / iw, H / ih) : Math.min(W / iw, H / ih);
+    const base = FR.fitOf(clip) === 'cover' ? Math.max(W / iw, H / ih) : Math.min(W / iw, H / ih);
     const k = base * (clip.scale || 1);
     const sw = iw * k, sh = ih * k;
     const left = sw >= W ? (W - sw) / 2 * (1 + (clip.posX || 0)) : (W - sw) / 2;
@@ -258,6 +264,7 @@ class SeqPlayer {
       el.style.visibility = el === shown || el === crossEl ? 'visible' : 'hidden';
       if (el !== crossEl && !(cr && el === shown)) { el.style.opacity = '1'; el.style.zIndex = ''; }
     }
+    this.updateFx(cr ? null : vc, cr ? null : shown);
     this.blank.style.display = shown ? 'none' : 'block';
     // Dip to Black/White
     let dipA = 0, dipColor = '#000';
@@ -362,7 +369,7 @@ class SeqPlayer {
    */
   updateStill(seq, t, vc, el, cr) {
     const hide = () => { this.stillKey = ''; this.still.style.display = 'none'; };
-    if (!this.stillProvider || !vc || !el || cr || Math.abs(this.rate) > 1.01) { hide(); return; }
+    if (!this.stillProvider || !vc || !el || cr || FR.modeOf(vc) || Math.abs(this.rate) > 1.01) { hide(); return; }
     const src = vSrc(vc, t);
     if (this.stillNeeded && this.stillNeeded(vc, src) === false) { hide(); return; }
     const fps = seq.fps || 25;
@@ -386,6 +393,34 @@ class SeqPlayer {
       if (!fr) { this.still.style.display = 'none'; return; }
       this.drawStill(fr, el);
     }).catch(() => { if (this.stillKey === key) this.still.style.display = 'none'; });
+  }
+
+  /** Klip se speciálním rámováním: video prvek průhledný, obraz kreslí canvas fx (i po doběhnutí skoku – seeked). */
+  updateFx(vc, el) {
+    if (!vc || !el || !FR.modeOf(vc)) {
+      if (this.fxClip) { this.fx.style.display = 'none'; this.fxClip = null; this.fxEl = null; }
+      return;
+    }
+    el.style.opacity = '0';
+    this.fxClip = vc; this.fxEl = el;
+    if (!el._fxHooked) {
+      el._fxHooked = true;
+      const redraw = () => { if (this.fxEl === el) this.drawFx(); };
+      el.addEventListener('seeked', redraw);
+      el.addEventListener('loadeddata', redraw);
+    }
+    this.drawFx();
+  }
+  drawFx() {
+    const el = this.fxEl, clip = this.fxClip;
+    if (!el || !clip || !el.videoWidth) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = Math.max(2, Math.round(this.screen.clientWidth * dpr)), ch = Math.max(2, Math.round(this.screen.clientHeight * dpr));
+    if (this.fx.width !== cw || this.fx.height !== ch) { this.fx.width = cw; this.fx.height = ch; }
+    const x = this.fx.getContext('2d');
+    x.fillStyle = '#000'; x.fillRect(0, 0, cw, ch);
+    try { FR.drawFramed(x, el, el.videoWidth, el.videoHeight, clip, cw, ch); } catch (e) { return; }
+    this.fx.style.display = 'block';
   }
 
   /** Snímek z dekodéru přes video prvek el (stejná poloha a velikost); snímek se zavře. */

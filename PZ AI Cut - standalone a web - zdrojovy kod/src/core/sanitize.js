@@ -84,6 +84,12 @@ function sanitizeProject(data) {
       for (const t of s.tracks[k]) t.clips = Array.isArray(t.clips) ? t.clips.filter((c) => c && SAFE_ID.test(c.id || '') && typeof c.mediaId === 'string') : [];
       // přechod jen známého typu (typ jde do HTML časové osy)
       for (const t of s.tracks[k]) for (const c of t.clips) for (const tk of ['vIn', 'vOut']) if (c[tk] && !TRANS.includes(c[tk].type)) c[tk] = null;
+      // rámování záběru (Kontrola výřezu): hodnoty jdou do filtru ffmpeg – jen známý režim a konečná čísla 0..1
+      for (const t of s.tracks[k]) for (const c of t.clips) {
+        if (c.frame !== undefined) c.frame = require('./framing').cleanFrame(c.frame);
+        if (c.frame === null) delete c.frame;
+        if (c.frameAuto !== undefined && (!c.frameAuto || typeof c.frameAuto !== 'object' || Array.isArray(c.frameAuto))) delete c.frameAuto;
+      }
     }
     if (!s.tracks.video.length) s.tracks.video.push({ clips: [] });
     if (!s.tracks.audio.length) s.tracks.audio.push({ clips: [] });

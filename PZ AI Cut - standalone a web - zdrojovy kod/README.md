@@ -34,6 +34,9 @@ přepis, střih podle obsahu lokálním modelem Hermes (zdarma), Claude / Codex,
 - Cíl aplikace: ruční střih a ovládání co nejvíc jako Premiere + AI panel. Barevné korekce a efekty záměrně ne.
 - **Formát pro sítě** (Sekvence → Formát 9:16, nebo „Převést aktivní“ v AI panelu): nová sekvence 1080×1920,
   rozřízne video na střizích kamery a každý záběr vycentruje na obličej (jako Auto Reframe).
+  **Kontrola výřezu po záběrech** (Sekvence → Auto Reframe → Kontrola výřezu po záběrech…): mřížka všech záběrů
+  s oknem výřezu a náhledem výsledku – klik na osobu přesune výřez, **Celý záběr** = celý obraz 16:9 přes rozmazanou kopii
+  (grafika, celek s textem), **Dva lidé** = dvě osoby nad sebou (rozhovor v celku). Použít = jeden krok Zpět.
 - Zpět/Znovu (Ctrl+Z / Ctrl+Shift+Z) pro všechno včetně úprav od AI, automatické ukládání každou minutu.
 - Projekt se ukládá do `.tnproj` (JSON).
 
