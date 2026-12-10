@@ -16,6 +16,37 @@ function ctx() {
   return audioCtx;
 }
 
+/* Hlavní sběrnice: všechny zvukové klipy → měřič úrovně (před hlasitostí poslechu) → hlasitost poslechu → reproduktory.
+ * Hlasitost poslechu se neukládá do sekvence a neovlivní export. */
+let busIn = null, busAnalyser = null, busVol = null, listenVolume = 1, meterBuf = null;
+try { const v = Number(localStorage.getItem('pzListenVolume')); if (isFinite(v) && v >= 0 && v <= 1 && localStorage.getItem('pzListenVolume') !== null) listenVolume = v; } catch (e) { /* bez úložiště */ }
+function bus() {
+  const ac = ctx();
+  if (!busIn) {
+    busIn = ac.createGain();
+    busAnalyser = ac.createAnalyser(); busAnalyser.fftSize = 1024;
+    busVol = ac.createGain(); busVol.gain.value = listenVolume;
+    busIn.connect(busAnalyser);
+    busIn.connect(busVol); busVol.connect(ac.destination);
+    meterBuf = new Float32Array(busAnalyser.fftSize);
+  }
+  return busIn;
+}
+function setListenVolume(v) {
+  listenVolume = Math.max(0, Math.min(1, v));
+  if (busVol) busVol.gain.value = listenVolume;
+  try { localStorage.setItem('pzListenVolume', String(listenVolume)); } catch (e) { /* bez úložiště */ }
+}
+function getListenVolume() { return listenVolume; }
+/** Špička posledních vzorků v dB (−Infinity = ticho, 0 = plná úroveň); bez přehrávání −Infinity. */
+function meterLevel() {
+  if (!busAnalyser) return -Infinity;
+  busAnalyser.getFloatTimeDomainData(meterBuf);
+  let p = 0;
+  for (let i = 0; i < meterBuf.length; i++) { const a = Math.abs(meterBuf[i]); if (a > p) p = a; }
+  return p > 1e-5 ? 20 * Math.log10(p) : -Infinity;
+}
+
 const LOOKAHEAD = 0.8;
 
 class SeqPlayer {
@@ -117,7 +148,7 @@ class SeqPlayer {
           const ac = ctx();
           el._gain = ac.createGain();
           ac.createMediaElementSource(el).connect(el._gain);
-          el._gain.connect(ac.destination);
+          el._gain.connect(bus());
         } catch (e) { el._gain = null; }
       } else el.muted = true;
       this.screen.insertBefore(el, this.caption);
@@ -551,4 +582,4 @@ function sourceSeq(m) {
   };
 }
 
-module.exports = { SeqPlayer, sourceSeq, ctx };
+module.exports = { SeqPlayer, sourceSeq, ctx, setListenVolume, getListenVolume, meterLevel };

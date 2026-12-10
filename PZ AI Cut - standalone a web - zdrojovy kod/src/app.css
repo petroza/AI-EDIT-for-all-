@@ -609,3 +609,25 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):focus-visible, se
 #exInfo { white-space: normal; }
 .th.captions .cap-style.on { background: #5b3fd0; border-color: #8b5cf6; color: #fff; }
 .drag-tip { position: fixed; z-index: 9999; pointer-events: none; background: #0d1117; color: #e6edf3; border: 1px solid #5b8cff; border-radius: 4px; padding: 3px 7px; font: 600 11px 'Segoe UI', sans-serif; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+.clip .fx.on { pointer-events: auto; cursor: pointer; }
+.clip .fx.on:hover { color: #fff; background: #2b66d9; }
+.clip-props { position: fixed; z-index: 9000; width: 290px; background: #1b1f27; color: #e6edf3; border: 1px solid #5b8cff; border-radius: 6px; padding: 8px 10px 10px; font: 12px 'Segoe UI', sans-serif; box-shadow: 0 6px 22px rgba(0,0,0,.6); }
+.clip-props .cp-head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
+.clip-props .cp-sub { flex: 1; color: #8b98a8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip-props .cp-x { background: none; border: 0; color: #aab; font-size: 16px; cursor: pointer; padding: 0 4px; }
+.clip-props .cp-x:hover { color: #fff; }
+.clip-props .cp-row { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+.clip-props .cp-l { width: 110px; flex: none; }
+.clip-props input[type=range] { flex: 1; min-width: 0; accent-color: #5b8cff; }
+.clip-props output { width: 58px; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+.clip-props .cp-hint, .clip-props .cp-note { color: #8b98a8; font-size: 11px; }
+.clip-props .cp-note { margin: 4px 0 2px; }
+.clip-props .cp-btns { margin-top: 8px; text-align: right; }
+.clip-props .cp-reset { background: #2a3040; color: #e6edf3; border: 1px solid #44506a; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+.clip-props .cp-reset:hover { border-color: #5b8cff; }
+.vol-wrap { display: inline-flex; align-items: center; gap: 5px; margin-right: 8px; }
+.vol-wrap .vol-btn { background: none; border: 0; color: #aab4c2; cursor: pointer; padding: 0 2px; font-size: 13px; line-height: 1; }
+.vol-wrap .vol-btn:hover { color: #fff; }
+.vol-wrap input[type=range] { width: 64px; accent-color: #5b8cff; height: 12px; }
+.vol-wrap canvas { width: 54px; height: 10px; background: #0b0e13; border-radius: 2px; border: 1px solid #2a3040; }
+@media (max-width: 1100px) { .vol-wrap canvas, .vol-wrap input[type=range] { display: none; } }

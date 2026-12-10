@@ -437,6 +437,11 @@ function createTimeline(app) {
     // klik na titulek = rovnou psát do něj (v programovém monitoru)
     const capEl = ev.target.closest('.cap');
     if (capEl && app.editCaption) { ev.preventDefault(); app.editCaption(Number(capEl.dataset.ci)); return; }
+    const fxEl = ev.target.closest('.clip .fx');
+    if (fxEl) { // značka fx = otevřít vlastnosti klipu (vybere klip a ukáže, co na něm je změněné)
+      const cid = fxEl.closest('.clip').dataset.id, f0 = E.findClip(s, cid);
+      if (f0) { ev.preventDefault(); selectWithLinked(s, f0.clip, {}); app.selectionChanged(); render(); require('./clip-props').open(app, cid, fxEl.getBoundingClientRect()); return; }
+    }
     const clipEl = ev.target.closest('.clip');
     const lane = ev.target.closest('.lane');
     const t = tAt(ev.clientX);
@@ -799,6 +804,7 @@ function createTimeline(app) {
     if (el) {
       const f = E.findClip(s, el.dataset.id);
       if (f && !app.sel.has(f.clip.id)) { selectWithLinked(s, f.clip, {}); app.selectionChanged(); render(); }
+      app.ctxClipId = el.dataset.id; // „Vlastnosti klipu…“ platí pro klip, na který jsi klikl pravým tlačítkem
       app.contextMenu(ev.clientX, ev.clientY, 'clip');
     } else {
       const lane = ev.target.closest('.lane');

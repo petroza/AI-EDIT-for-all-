@@ -49,7 +49,7 @@
         </section>
         <div class="vsplit" data-split="monitors"></div>
         <section id="programPanel" class="panel" data-panel="program">
-          <div class="panel-head ptab"><span class="ptitle">Program:</span><span id="prgTitle" class="psub">(no sequence)</span><span class="spacer"></span><span class="tab-menu">≡</span></div>
+          <div class="panel-head ptab"><span class="ptitle">Program:</span><span id="prgTitle" class="psub">(no sequence)</span><span class="spacer"></span><span class="vol-wrap"><button class="vol-btn" id="prgMute" title="Mute / unmute listening (does not affect the export)">🔊</button><input type="range" id="prgVol" min="0" max="100" step="1" title="Listening volume (does not affect the export)"><canvas id="prgMeter" width="108" height="20" title="Audio level"></canvas></span><span class="tab-menu">≡</span></div>
           <div class="monitor"><div class="screen" id="prgScreen"></div><div class="mon-empty" id="prgEmpty">Open or create a sequence</div></div>
           <div class="mon-bar">
             <span class="tc" id="prgTc">00:00:00:00</span>

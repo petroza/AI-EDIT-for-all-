@@ -626,6 +626,13 @@ const commands = {
     app.edit('Set to Fill', () => { for (const id of app.sel) { const f = E.findClip(s, id); if (f && f.kind === 'video') f.clip.fit = f.clip.fit === 'cover' ? 'contain' : 'cover'; } });
   },
   gain() { gainDialog(); },
+  clipProps() {
+    const s = app.seq(); if (!s || !app.sel.size) { app.status('Select a clip first'); return; }
+    const id = (app.ctxClipId && app.sel.has(app.ctxClipId) && E.findClip(s, app.ctxClipId) ? app.ctxClipId : null) || [...app.sel].find((x) => E.findClip(s, x));
+    app.ctxClipId = null;
+    const el = id && document.querySelector(`.clip[data-id="${id}"]`);
+    if (id) require('./ui/clip-props').open(app, id, el ? el.getBoundingClientRect() : null);
+  },
   /** Ctrl+Shift+D jako Premiere (Constant Power): střih dvou klipů = prolnutí přes střih (xIn, oba znějí z rezervy zdroje),
    *  volný kraj = roztmívání z ticha / do ticha. S výběrem oba kraje vybraných zvukových klipů, bez výběru střih nejblíž
    *  hlavě na cílových zvukových stopách. Délka = délka přechodů (jako video, výchozí 1 s). Střihač z Premiere S11: dřív
@@ -766,6 +773,35 @@ function runCmd(name, arg) {
   } catch (e) { app.toast(e.message, true); console.error(e); }
 }
 ipcRenderer.on('cmd', (_e, name, arg) => runCmd(name, arg));
+// hlasitost poslechu a měřič úrovně zvuku (vedle názvu programu)
+(function volumeAndMeter() {
+  const P = require('./ui/player');
+  const slider = $('prgVol'), btn = $('prgMute'), cv = $('prgMeter');
+  if (!slider || !cv) return;
+  let before = P.getListenVolume() || 0.8;
+  const paint = () => { const v = P.getListenVolume(); slider.value = Math.round(v * 100); btn.textContent = v === 0 ? '🔇' : (v < 0.5 ? '🔉' : '🔊'); };
+  slider.addEventListener('input', () => { P.setListenVolume(Number(slider.value) / 100); paint(); });
+  btn.addEventListener('click', () => { const v = P.getListenVolume(); if (v > 0) { before = v; P.setListenVolume(0); } else P.setListenVolume(before || 0.8); paint(); });
+  paint();
+  const g = cv.getContext('2d'); let shown = -80, hold = -80, holdT = 0;
+  const W = cv.width, H = cv.height, MIN = -60;
+  const frame = (now) => {
+    const lv = P.meterLevel();
+    const target = isFinite(lv) ? Math.max(MIN, lv) : MIN;
+    shown = target > shown ? target : Math.max(target, shown - 1.2); // rychlý nárůst, plynulý pokles
+    if (shown >= hold) { hold = shown; holdT = now; } else if (now - holdT > 900) hold = Math.max(shown, hold - 0.8);
+    g.clearRect(0, 0, W, H);
+    const x = (db) => Math.round((db - MIN) / -MIN * W);
+    const w = x(shown);
+    g.fillStyle = '#2fbf71'; g.fillRect(0, 2, Math.min(w, x(-18)), H - 4);
+    if (w > x(-18)) { g.fillStyle = '#e6c229'; g.fillRect(x(-18), 2, Math.min(w, x(-6)) - x(-18), H - 4); }
+    if (w > x(-6)) { g.fillStyle = '#e5484d'; g.fillRect(x(-6), 2, w - x(-6), H - 4); }
+    if (hold > MIN + 1) { g.fillStyle = '#e6edf3'; g.fillRect(Math.min(W - 2, x(hold)), 1, 2, H - 2); }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+})();
+
 // pravé tlačítko na monitorech (dřív nic): zdroj = In/Out, program = snímek a značka
 (function monitorMenus() {
   const hook = (id, items) => { const el = document.getElementById(id); if (el) el.addEventListener('contextmenu', (ev) => { if (ev.target.closest('input, select')) return; ev.preventDefault(); app.popupMenu(ev.clientX, ev.clientY, items); }); };
@@ -1124,6 +1160,7 @@ function showContextMenu(x, y, kind) {
       ['Cut', 'cut', 'Ctrl+X'], ['Copy', 'copy', 'Ctrl+C'], ['Paste', 'paste', 'Ctrl+V'], '-',
       [linked ? 'Unlink' : 'Link', 'toggleLink', 'Ctrl+L'],
       ['Enable', 'toggleEnable', 'Shift+E'],
+      ['Clip Properties…', 'clipProps', ''],
       ['Audio Gain…', 'gain', 'G'],
       [(fitOn ? '✓ ' : '   ') + 'Set to Fill / Scale to Frame Size', 'toggleFit', ''], '-',
       ['Apply Cross Dissolve', () => applyVideoTransition('cross'), 'Ctrl+D'],

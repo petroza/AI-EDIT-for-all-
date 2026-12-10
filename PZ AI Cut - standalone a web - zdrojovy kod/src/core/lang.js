@@ -63,6 +63,8 @@ const CS = {
   'Go to In (Shift+I)': 'Na In (Shift+I)', 'Go to Out (Shift+O)': 'Na Out (Shift+O)', 'Cross Dissolve': 'Prolínačka', 'Dip to Black': 'Zatmívačka do černé',
   'Dip to White': 'Zatmívačka do bílé', 'Linked Selection on': 'Propojený výběr zapnut', 'Linked Selection off': 'Propojený výběr vypnut',
   'Delete Track': 'Smazat stopu', 'Delete Track (only an empty track)': 'Smazat stopu (jen prázdnou)',
+  'Clip Properties…': 'Vlastnosti klipu…', 'Clip Properties': 'Vlastnosti klipu', 'Select a clip first': 'Nejdřív vyber klip',
+  'Mute / unmute listening (does not affect the export)': 'Ztlumit / zapnout poslech (export to neovlivní)', 'Listening volume (does not affect the export)': 'Hlasitost poslechu (export to neovlivní)', 'Audio level': 'Úroveň zvuku',
   'Snap on': 'Přichytávání zapnuto', 'Snap off': 'Přichytávání vypnuto', 'Ripple Edit': 'Střih s posunem', 'Trim': 'Zkrácení', 'Rolling Edit': 'Posun střihu', 'Slip': 'Posun obsahu',
   // ---------- kontextové menu
   'Unlink': 'Rozpojit', 'Link': 'Propojit', 'Apply Cross Dissolve': 'Použít prolínačku', 'Open in Source Monitor': 'Otevřít ve zdrojovém monitoru',
