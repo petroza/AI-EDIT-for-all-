@@ -86,7 +86,7 @@ const ctx = {
   },
   report(a) {
     const w = S.working;
-    if ((a.done || a.error) && w && (!a.id || a.id === w.id)) { S.working = null; if (a.done && !a.error && w.socky) sockyAfter(w); }
+    if ((a.done || a.error) && w && (!a.id || a.id === w.id)) S.working = null;
     addLog(a.error ? 'err' : a.done ? 'ok' : 'info', a.message);
   },
 };
@@ -94,14 +94,15 @@ const ctx = {
  * podruhé; čekající zadání panel ukazuje a dají se zrušit (__pzAI.removeTask). AI je dostává po jednom – v zadání vidí,
  * kolik dalších čeká (waiting). */
 const normTask = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
-function taken(t) { S.stopped = false; t.waiting = S.tasks.length; S.working = { id: t.id, text: t.text, at: Date.now(), socky: !!t.socky }; }
+function taken(t) { S.stopped = false; t.waiting = S.tasks.length; S.working = { id: t.id, text: t.text, at: Date.now() }; }
 const tools = createTools(ctx);
 let stopSeq = 0; // zvýší se při Zastavit – rozběhlý Socky pozná, že se má přestat
 
-/* SOCKY – automat pro sociální sítě (bez AI): otevřená sekvence → 9:16, 4:5 a 1:1 (výřez podle obličejů, úklid krajů klipů),
- * každá verze jako NOVÁ sekvence s titulky z přepisu (vzhled podle formátu). Původní sekvence se nemění. Formáty, které z ní
- * nejdou (sekvence je už užší), se přeskočí. Vrací { names, captions, notes[] }; chybu vyhazuje jen když nejde udělat nic. */
-const SOCKY = [['9:16', 9, 16, 1080, 1920], ['4:5', 4, 5, 1080, 1350], ['1:1', 1, 1, 1080, 1080]];
+/* SOCKY – automat pro sociální sítě, BEZ AI a bez chatu (Petr 10. 12.: „nechci aby se mě to v chatu na něco ptalo“):
+ * otevřená sekvence → JEDNA nová sekvence v univerzálním formátu 9:16 (Reels, TikTok, Shorts, Stories; titulky leží i ve
+ * středovém výřezu 4:5 pro feed), výřez podle obličejů, úklid krajů klipů, titulky z přepisu. Původní sekvence se nemění.
+ * Vrací { names, captions, notes[] }; chybu vyhazuje, když převod nejde (sekvence už je na výšku). */
+const SOCKY = [['9:16', 9, 16, 1080, 1920]];
 window.__pzSocky = async function (onStatus) {
   const say = (t) => { try { onStatus && onStatus(t); } catch (e) { /* stav je jen informace */ } };
   const app = window.TN.app, s = app.seq && app.seq();
@@ -111,7 +112,7 @@ window.__pzSocky = async function (onStatus) {
   const ratio = s.width / s.height;
   const todo = SOCKY.filter((f) => ratio >= f[1] / f[2] + 0.02), notes = [];
   for (const f of SOCKY) if (!todo.includes(f)) notes.push(f[0] + ': skipped – the sequence is not wider than that format');
-  if (!todo.length) throw new Error('„' + s.name + '“ is ' + s.width + '×' + s.height + ' – Socky need a wider sequence (16:9). Open the original sequence.');
+  if (!todo.length) throw new Error('„' + s.name + '“ is already vertical (' + s.width + '×' + s.height + '). Open the original wide sequence and click Socky again.');
   const names = []; let captions = 0; const seq0 = stopSeq;
   for (const [label, n, d, w, h] of todo) {
     if (stopSeq !== seq0) { notes.push('stopped by the user'); break; }
@@ -127,26 +128,9 @@ window.__pzSocky = async function (onStatus) {
   if (!names.length) throw new Error('Stopped.');
   return { names, captions, notes };
 };
-/* Zadání ze Socky dokončila AI (report_task done) → aplikace sama udělá 9:16, 4:5 a 1:1 s titulky z toho, co AI vystřihla.
- * Stav jde do panelu přes S.sockyMsg (panel ho zobrazí ve stavovém řádku). */
-async function sockyAfter(w) {
-  const msg = (m) => { S.sockyMsg = m; emit(); };
-  try {
-    const app = window.TN.app;
-    const made = S.result && S.result.at >= w.at ? app.project.sequences.find((x) => x.name === S.result.name) : null;
-    if (made) app.openSequence(made.id);
-    msg({ phase: 'working', text: 'Socky: formats and captions…', noSeq: !made });
-    const r = await window.__pzSocky((t) => msg({ phase: 'working', text: t }));
-    addLog('ok', 'Socky: ' + r.names.length + ' formats with captions');
-    msg({ phase: 'done', r, from: made ? made.name : null });
-  } catch (e) {
-    addLog('err', 'Socky: ' + (e && e.message || e));
-    msg({ phase: 'err', text: String(e && e.message || e) });
-  }
-}
 
-function addTask(text, opts) {
-  const t = { id: 't' + (++taskSeq), text: String(text).trim(), seconds: 0, at: Date.now(), socky: !!(opts && opts.socky) };
+function addTask(text) {
+  const t = { id: 't' + (++taskSeq), text: String(text).trim(), seconds: 0, at: Date.now() };
   if (!t.text) return null;
   const n = normTask(t.text);
   // AI na stejném zadání pracuje (nejdéle 30 min – pak už jde spíš o nový pokus) nebo stejné zadání ještě čeká
@@ -278,7 +262,7 @@ window.__pzAI = {
   stop() {
     const had = S.tasks.length + (S.working ? 1 : 0);
     if (S.working) S.stopped = true;
-    S.tasks.length = 0; S.working = null; S.sockyMsg = null; stopSeq++;
+    S.tasks.length = 0; S.working = null; stopSeq++;
     ctx.progress('', 1); syncListening();
     if (had) addLog('info', 'Stopped by the user');
     emit(); return had;

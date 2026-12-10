@@ -197,7 +197,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     });
   }
 
-  /* SOCKY: automat pro sociální sítě bez AI – 9:16, 4:5 a 1:1 otevřené sekvence, každé s titulky z přepisu (bridge.js __pzSocky). */
+  /* SOCKY: automat pro sociální sítě bez AI a bez chatu – z otevřené sekvence jedna nová 9:16 s titulky z přepisu (bridge.js __pzSocky). */
   function sockyNow() {
     if (!parent.__pzSocky) return;
     if (converting) { fmtMsg(L('Still converting – wait a moment.', 'Ještě převádím – chvilku strpení.'), 'warn'); return; }
@@ -205,45 +205,12 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     fmtMsg(L('Socky: starting…', 'Socky: začínám…'));
     parent.__pzSocky(function (t) { fmtMsg(t); }).then(function (r) {
       converting = false;
-      fmtMsg(L('Socky done: ' + r.names.length + ' new sequence(s) (' + r.names.join(', ') + '), ' + r.captions + ' with captions; the original stays.' + (r.notes.length ? ' ' + r.notes.join('; ') + '.' : '') + ' Check the framing: Sequence → Auto Reframe → Check Framing per Shot.',
-        'Socky hotovo: ' + r.names.length + ' nové sekvence (' + r.names.join(', ') + '), ' + r.captions + ' s titulky; původní zůstává.' + (r.notes.length ? ' ' + r.notes.join('; ') + '.' : '') + ' Výřez zkontroluješ v Sekvence → Auto Reframe → Kontrola výřezu po záběrech.'), r.captions < r.names.length ? 'warn' : 'ok');
+      fmtMsg(L('Socky done: new sequence „' + r.names[0] + '“ (9:16)' + (r.captions ? ' with captions' : ' – without captions') + '; the original stays.' + (r.notes.length ? ' ' + r.notes.join('; ') + '.' : ''),
+        'Socky hotovo: nová sekvence „' + r.names[0] + '“ (9:16)' + (r.captions ? ' s titulky' : ' – bez titulků') + '; původní zůstává.' + (r.notes.length ? ' ' + r.notes.join('; ') + '.' : '')), r.captions < r.names.length ? 'warn' : 'ok');
     }, function (e) {
       converting = false;
       fmtMsg((CS ? 'Socky se nepovedly: ' : 'Socky failed: ') + (e && e.message || e), 'err');
     });
-  }
-
-  /* Socky: AI sama zvolí nejvhodnější stopáž a vystřihne to, co je pro sítě ideální; formáty a titulky pak udělá aplikace (bridge.js). */
-  var SOCKY_P = {
-    en: 'Socky – the best cut for social media, fully automatic. From this material pick the best part and choose the length yourself according to the content (usually 20–45 s): one complete thought that stands on its own, a strong hook in the first 3 seconds, ending on a clean pause. Do not cut a word or a sentence in the middle; remove filler, slips and long pauses but let the punchline breathe. Make ONE new sequence (build_sequence_from_transcript), check it with audit_sequence and fix what it reports (swap sentences). Do NOT add captions, a headline or any graphics, and do not reframe – the app makes 9:16, 4:5 and 1:1 with captions itself once you call report_task with done. Finish with a short note: which sentences you used and why.',
-    cs: 'Socky – nejlepší výsek pro sociální sítě, plně automaticky. Z tohoto materiálu vyber to nejlepší a stopáž zvol sám podle obsahu (obvykle 20–45 s): jedna celá myšlenka, která obstojí sama, silný hák v prvních 3 sekundách, konec v čisté pauze. Neutínej slovo ani větu; vyhoď vatu, přeřeknutí a dlouhé pauzy, ale nech pointě vydechnout. Udělej JEDNU novou sekvenci (build_sequence_from_transcript), zkontroluj ji přes audit_sequence a oprav, co hlásí (vyměň věty). NEPŘIDÁVEJ titulky, nadpis ani žádnou grafiku a nepřevádíš formát – 9:16, 4:5 a 1:1 s titulky udělá aplikace sama, až zavoláš report_task s done. Na konci stručně napiš, které věty jsi použil a proč.'
-  };
-  var sockyNext = false;
-  function sockyDoneText(r, from) {
-    return L('Socky done' + (from ? ' from „' + from + '“' : '') + ': ' + r.names.length + ' new sequence(s) (' + r.names.join(', ') + '), ' + r.captions + ' with captions; the original stays.' + (r.notes.length ? ' ' + r.notes.join('; ') + '.' : '') + ' Check the framing: Sequence → Auto Reframe → Check Framing per Shot.',
-      'Socky hotovo' + (from ? ' z „' + from + '“' : '') + ': ' + r.names.length + ' nové sekvence (' + r.names.join(', ') + '), ' + r.captions + ' s titulky; původní zůstává.' + (r.notes.length ? ' ' + r.notes.join('; ') + '.' : '') + ' Výřez zkontroluješ v Sekvence → Auto Reframe → Kontrola výřezu po záběrech.');
-  }
-  var sockyShown = null;
-  function showSockyMsg(m) {
-    if (!m || m === sockyShown) return;
-    sockyShown = m;
-    if (m.phase === 'working') fmtMsg(m.text.replace(/^Socky: /, CS ? 'Socky: ' : 'Socky: '));
-    else if (m.phase === 'done') fmtMsg(sockyDoneText(m.r, m.from), m.r.captions < m.r.names.length ? 'warn' : 'ok');
-    else fmtMsg((CS ? 'Socky se nepovedly: ' : 'Socky failed: ') + m.text, 'err');
-  }
-  /* Klik na Socky: je-li AI připojená, dostane vnitřní zadání (stopáž i výběr střihu si zvolí sama) a po jeho dokončení
-   * aplikace sama převede výsledek na 9:16, 4:5 a 1:1 s titulky; bez AI se jen převede otevřená sekvence. */
-  function sockyClick() {
-    var st = AI && AI.state;
-    if (st && st.state === 'connected') {
-      sockyNext = true; preset.dur = ''; preset.fmt = ''; renderPresets();
-      $('task').value = CS ? SOCKY_P.cs : SOCKY_P.en;
-      sendLock = 0; $('send').onclick();
-      fmtMsg(L('Socky: the AI is choosing the best cut and its length; then the app makes 9:16, 4:5 and 1:1 with captions.', 'Socky: AI vybírá nejlepší výsek a jeho stopáž; pak aplikace udělá 9:16, 4:5 a 1:1 s titulky.'));
-    } else {
-      fmtMsg(L('The AI is not connected – Socky converts just the open sequence (picking the best cut is the AI\'s job).', 'AI není připojená – Socky převedou jen otevřenou sekvenci (výběr nejlepšího výseku dělá AI).'));
-      sockyNow();
-    }
   }
 
   var QUICK = [
@@ -274,7 +241,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     var quick = h('div', { class: 'quick' });
     QUICK.forEach(function (q) {
       quick.appendChild(h('button', { id: q.en === 'Captions' ? 'qCap' : undefined, text: CS ? q.cs : q.en, onclick: function () {
-        if (q.auto) { sockyClick(); return; }
+        if (q.auto) { sockyNow(); return; }
         // bez připojené AI udělá titulky aplikace sama z přepisu (Sekvence → Titulky → Vytvořit titulky z přepisu)
         if (q.en === 'Captions' && !(AI && AI.state.state === 'connected') && parent.TN && parent.TN.app) { parent.TN.app.cmd('captionsFromTranscript'); return; }
         $('task').value = CS ? q.p.cs : q.p.en;
@@ -291,7 +258,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
         h('div', { class: 'ttl', text: L('Length', 'Stopáž') }), h('div', { class: 'chips', id: 'durChips' }),
         h('div', { class: 'ttl', text: L('Format', 'Formát') }), h('div', { class: 'fmts', id: 'fmtChips' }),
         h('div', { class: 'adds', id: 'adds' }),
-        h('div', { class: 'hint', text: L('Only for your own tasks – Socky choose the length and make all formats themselves. A format click with an empty task converts the open sequence right away.', 'Jen pro vlastní zadání – Socky si stopáž zvolí samy a udělají všechny formáty. Klik na formát s prázdným zadáním hned převede otevřenou sekvenci.') }),
+        h('div', { class: 'hint', text: L('Only for your own tasks for the AI. A format click with an empty task converts the open sequence right away (no AI).', 'Jen pro vlastní zadání pro AI. Klik na formát s prázdným zadáním hned převede otevřenou sekvenci (bez AI).') }),
       ]),
     ]));
     pane.appendChild(h('div', { class: 'queue hidden', id: 'queue' }));
@@ -454,7 +421,6 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
       : aiKind === 'codex'
         ? L('Waiting for Codex… it connects once a conversation in Codex is running.', 'Čekám na Codex… připojí se, jakmile v něm běží konverzace.')
         : L('Waiting for the connection… it is checked automatically.', 'Čekám na připojení… zkouší se to samo.');
-    showSockyMsg(S.sockyMsg);
     var res = S.result;
     $('result').classList.toggle('hidden', !res);
     if (res) {
@@ -505,8 +471,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     var st = AI && AI.state, conn = !!st && st.state === 'connected', ready = !!st && st.listening;
     var ever = false; try { ever = localStorage.getItem('pzEverConnected') === '1'; } catch (e) { /* bez úložiště */ }
     var codex = codexOnly(st);
-    var added = AI ? AI.addTask(text, { socky: sockyNext }) : null;
-    sockyNext = false;
+    var added = AI ? AI.addTask(text) : null;
     if (added && added.dup) {
       showWarn(added.working ? L('The AI is already working on this exact task – it was not sent again.', 'Na přesně tomhle zadání AI už pracuje – podruhé se neposlalo.')
         : L('The same task is already waiting – it was not sent again.', 'Stejné zadání už čeká – podruhé se neposlalo.'));
