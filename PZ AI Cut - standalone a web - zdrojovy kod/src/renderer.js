@@ -1612,7 +1612,7 @@ function estimateExportSize(s, fmt, range) {
   const bytes = (vbps + 192000) * dur / 8;
   const mb = bytes / 1048576;
   const txt = mb >= 1024 ? (mb / 1024).toFixed(1).replace('.', TN.lang === 'cs' ? ',' : '.') + ' GB' : Math.max(1, Math.round(mb)) + ' MB';
-  return LL('≈ ', 'asi ') + txt;
+  return LL('up to ≈ ', 'až asi ') + txt; // strop: kodér u jednoduchého obrazu skončí hluboko pod cílovým bitratem (test: 50 MB odhad, 35 MB skutečně)
 }
 function exportDialog() {
   const s = app.seq();
