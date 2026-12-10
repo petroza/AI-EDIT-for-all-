@@ -12,7 +12,7 @@ for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/
   if (m) env[m[1]] = m[2].trim();
 }
 require('./build');
-const candidates = [path.join(__dirname, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), 'O:\\OliverMilk\\node_modules\\wrangler\\bin\\wrangler.js'];
+const candidates = [path.join(__dirname, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), 'O:\\OliverMilk\\node_modules\\wrangler\\bin\\wrangler.js', 'O:\\Omalovanky\\zdroj-webu\\node_modules\\wrangler\\bin\\wrangler.js'];
 const wrangler = candidates.find((p) => fs.existsSync(p));
 if (!wrangler) throw new Error('wrangler not found (npm i -D wrangler in web/)');
 execFileSync(process.execPath, [wrangler, 'pages', 'deploy', '--branch', 'main', '--commit-dirty=true'], { cwd: __dirname, env, stdio: 'inherit' });
