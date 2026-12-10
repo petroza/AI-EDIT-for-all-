@@ -1644,8 +1644,8 @@ function exportDialog() {
       const a = F.audio === 'pcm_mono' ? '2× mono PCM 24-bit 48 kHz' : exporter.audioLabel ? exporter.audioLabel : F.audio === 'aac' ? 'AAC 256 kb/s' : F.audio === 'pcm' ? 'PCM 24-bit 48 kHz' : '2× mono PCM 24-bit 48 kHz';
       const size = estimateExportSize(s, k, b.querySelector('#exRange') ? b.querySelector('#exRange').value : 'all');
       const info = b.querySelector('#exInfo');
-      const warn = /no AAC/i.test(a);
-      const aTxt = warn && TN.lang === 'cs' ? 'Opus 160 kb/s – v tomto počítači chybí kodér AAC (Windows N: nainstalujte Media Feature Pack)' : a;
+      const warn = /Opus/i.test(a);
+      const aTxt = TN.lang !== 'cs' ? a : warn ? 'Opus 160 kb/s – v tomto počítači chybí kodér AAC (Windows N: nainstalujte Media Feature Pack)' : /built-in converter/.test(a) ? 'AAC 192 kb/s – prohlížeč nemá kodér AAC, doplní ho vestavěný převodník (poprvé se stáhne asi 30 MB)' : a;
       info.textContent = `${s.width}×${s.height} · ${s.fps} fps · ${aTxt}${size ? ' · ' + size : ''}`;
       // chybí-li kodér AAC (Windows N), je to důležité – ne drobné šedé písmo
       info.style.color = warn ? 'var(--danger, #e5484d)' : ''; info.style.fontWeight = warn ? '600' : '';

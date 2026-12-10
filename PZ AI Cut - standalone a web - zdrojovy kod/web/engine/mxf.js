@@ -100,4 +100,14 @@ async function encodeMxf({ video, audio, fmt, dur, onProgress }) {
   return { file: await out.file(), remove: out.remove };
 }
 
-module.exports = { isMxf, toWeb, cached, tempFile, cleanTemp, encodeMxf, abort };
+/** MP4 s AAC z hotového obrazu (MP4 bez zvuku) a zvuku (WAV) – pro prohlížeč bez kodéru AAC. Vrátí { file, remove }. */
+async function muxAac({ video, audio, dur, onProgress }) {
+  if (!supported()) throw new Error('This browser cannot create AAC audio – install the Windows Media Feature Pack or use another computer.');
+  const out = await tempFile('mp4');
+  try {
+    await job({ op: 'muxaac', video, audio, dur, name: out.name }, 'AAC', onProgress);
+  } catch (e) { out.remove(); throw new Error('AAC audio failed – ' + e.message); }
+  return { file: await out.file(), remove: out.remove };
+}
+
+module.exports = { supported, muxAac, isMxf, toWeb, cached, tempFile, cleanTemp, encodeMxf, abort };

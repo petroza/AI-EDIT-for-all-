@@ -200,10 +200,35 @@ async function encodeMxf({ video, audio, fmt, dur, name }) {
   }
 }
 
+/** Export bez AAC kodéru v prohlížeči (Windows N): hotový obraz (MP4 z WebCodecs, bez zvuku) + zvuk (WAV) → MP4 s AAC. Obraz se jen přenese. */
+async function muxAac({ video, audio, dur, name }) {
+  const inp = mountInputs([video, audio]);
+  let sink = null;
+  try {
+    const args = ['-hide_banner', '-nostdin', '-y', ...IN_THREADS, '-i', `${inp.dir}/${video.name}`, '-i', `${inp.dir}/${audio.name}`,
+      '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', String(SR), '-ac', '2', '-t', Number(dur).toFixed(4), '-movflags', '+faststart'];
+    sink = await opfsSink('pz-tmp', name);
+    args.push('-f', 'mp4', sink.path);
+    postMessage({ type: 'stage', stage: 'encode', p: 0 });
+    progressBy(dur);
+    logs = [];
+    const ret = run(args);
+    onLog = null;
+    if (ret !== 0) throw new Error(failText(ret));
+    const size = sink.close(true); sink = null;
+    postMessage({ type: 'done', name, size });
+  } finally {
+    onLog = null;
+    if (sink) sink.close(false);
+    inp.unmount();
+  }
+}
+
 self.onmessage = async ({ data }) => {
   try {
     await load();
     if (data.op === 'encode') await encodeMxf(data);
+    else if (data.op === 'muxaac') await muxAac(data);
     else await importMxf(data);
   } catch (e) {
     onLog = null;

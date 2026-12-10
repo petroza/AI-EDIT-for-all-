@@ -278,11 +278,13 @@ async function exportSequence(project, seq, opts) {
   if (fmtKey === 'xdcam' && !xdcamOk(seq)) {
     throw new Error(`XDCAM HD422 needs 1920×1080 at 25/50 fps or 1280×720 at 50 fps (sequence is ${seq.width}×${seq.height} ${seq.fps} fps) – use MXF DNxHR HQ or H.264 instead, or change the sequence to 1920×1080 25 fps (Sequence → Sequence Settings).`);
   }
-  const mxf = toMxf ? require('./engine/mxf') : null;
+  const mxf = require('./engine/mxf');
+  let viaFf = false; // bez kodéru AAC v prohlížeči: zvuk do WAV a AAC doplní ffmpeg.wasm (jako u MXF)
+  const toTmp = () => toMxf || viaFf;
   const output = await pickOutput(opts.output, F);
   const check = () => { if (opts.signal && opts.signal.cancelled) throw new Error('Export cancelled.'); };
   // MXF: render obrazu 0–70 %, kódování MXF 70–99 %
-  const progress = (p, msg) => { if (opts.onProgress) opts.onProgress(Math.min(0.99, toMxf && msg !== 'MXF' ? p * 0.7 : p), msg); };
+  const progress = (p, msg) => { if (opts.onProgress) opts.onProgress(Math.min(0.99, toTmp() && msg !== 'MXF' && msg !== 'AAC' ? p * 0.7 : p), msg); };
 
   // kodéry
   const level = W * H > 1920 * 1088 ? '640033' : '640028';
@@ -295,9 +297,12 @@ async function exportSequence(project, seq, opts) {
   let acfg = { codec: 'mp4a.40.2', sampleRate: SR, numberOfChannels: 2, bitrate: 192000 };
   let aCodec = 'aac';
   if (hasAudio && !toMxf && !(await AudioEncoder.isConfigSupported(acfg)).supported) {
-    acfg = { codec: 'opus', sampleRate: SR, numberOfChannels: 2, bitrate: 160000 };
-    aCodec = 'opus';
-    if (!(await AudioEncoder.isConfigSupported(acfg)).supported) throw new Error('This browser cannot encode audio – use Google Chrome.');
+    if (mxf.supported()) viaFf = true; // AAC doplní ffmpeg.wasm → soubor vždy s AAC (Opus v MP4 neumí Premiere ani většina přehrávačů)
+    else {
+      acfg = { codec: 'opus', sampleRate: SR, numberOfChannels: 2, bitrate: 160000 };
+      aCodec = 'opus';
+      if (!(await AudioEncoder.isConfigSupported(acfg)).supported) throw new Error('This browser cannot encode audio – use Google Chrome.');
+    }
   }
 
   // rozsah jasu: Chrome na Windows kóduje RGB do plného rozsahu Y 0–255 bez značky, přehrávače ho čtou jako TV 16–235
@@ -306,18 +311,18 @@ async function exportSequence(project, seq, opts) {
   const squeeze = await encoderFullRange(vcfg).catch(() => false);
   const handle = vfs.getHandle(output);
   // MXF: obraz do dočasného MP4 a zvuk do WAV 24 bit v úložišti prohlížeče, MXF z nich složí ffmpeg.wasm
-  const tmpV = toMxf ? await mxf.tempFile('mp4') : null;
-  const tmpA = toMxf && hasAudio ? await mxf.tempFile('wav') : null;
-  const writable = toMxf ? await tmpV.writable() : await handle.createWritable();
+  const tmpV = toTmp() ? await mxf.tempFile('mp4') : null;
+  const tmpA = toTmp() && hasAudio ? await mxf.tempFile('wav') : null;
+  const writable = toTmp() ? await tmpV.writable() : await handle.createWritable();
   const wavW = tmpA ? await tmpA.writable() : null;
   let wavPos = 44;
   if (wavW) await wavW.write({ type: 'write', position: 0, data: new Uint8Array(44) });
-  const mux = new Mp4Writer(writable, { video: { width: W, height: H, fps }, audio: hasAudio && !toMxf ? { sampleRate: SR, channels: 2, bitrate: acfg.bitrate, codec: aCodec } : null });
+  const mux = new Mp4Writer(writable, { video: { width: W, height: H, fps }, audio: hasAudio && !toTmp() ? { sampleRate: SR, channels: 2, bitrate: acfg.bitrate, codec: aCodec } : null });
   await mux.start();
   let encErr = null;
   const venc = new VideoEncoder({ output: (c, m) => mux.addVideo(c, m), error: (e) => { encErr = e; } });
   venc.configure(vcfg);
-  const aenc = hasAudio && !toMxf ? new AudioEncoder({ output: (c, m) => mux.addAudio(c, m), error: (e) => { encErr = e; } }) : null;
+  const aenc = hasAudio && !toTmp() ? new AudioEncoder({ output: (c, m) => mux.addAudio(c, m), error: (e) => { encErr = e; } }) : null;
   if (aenc) aenc.configure(acfg);
 
   const canvas = new OffscreenCanvas(W, H);
@@ -442,7 +447,20 @@ async function exportSequence(project, seq, opts) {
     if (aenc) await aenc.flush();
     if (encErr) throw encErr;
     let size = await mux.finish();
-    if (toMxf) {
+    if (viaFf) {
+      await wavW.write({ type: 'write', position: 0, data: wavHeader(wavPos - 44) }); await wavW.close();
+      check();
+      progress(0.7, 'AAC');
+      if (opts.signal) opts.signal.kill = () => mxf.abort();
+      const res = await mxf.muxAac({ video: await tmpV.file(), audio: await tmpA.file(), dur: re - rs,
+        onProgress: (st, p) => progress(st === 'download' ? 0.7 : 0.7 + 0.29 * p, 'AAC') });
+      try {
+        const w2 = await handle.createWritable();
+        await w2.write(res.file);
+        await w2.close();
+        size = res.file.size;
+      } finally { res.remove(); tmpV.remove(); tmpA.remove(); }
+    } else if (toMxf) {
       if (wavW) { await wavW.write({ type: 'write', position: 0, data: wavHeader(wavPos - 44) }); await wavW.close(); }
       check();
       progress(0.7, 'MXF');
@@ -479,7 +497,7 @@ const exportsObj = module.exports;
 exportsObj.audioLabel = 'AAC 192 kb/s';
 if (self.AudioEncoder) {
   AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: SR, numberOfChannels: 2, bitrate: 192000 })
-    .then((r) => { if (!r.supported) exportsObj.audioLabel = 'Opus 160 kb/s – no AAC encoder on this computer (Windows N: install the Media Feature Pack)'; })
+    .then((r) => { if (!r.supported) exportsObj.audioLabel = require('./engine/mxf').supported() ? 'AAC 192 kb/s – this browser has no AAC encoder, the built-in converter adds it (downloads about 30 MB the first time)' : 'Opus 160 kb/s – no AAC encoder on this computer (Windows N: install the Media Feature Pack)'; })
     .catch(() => {});
 }
 // web ukládá přes okno prohlížeče – jméno se jen předá dál (pmcp-api.exportSequence volá outputPathFor i na webu)
