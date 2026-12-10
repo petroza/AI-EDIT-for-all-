@@ -1,6 +1,6 @@
 'use strict';
 /* Most mezi stránkou a konektory AI (connector/server/index.js – Claude Desktop i Codex, klidně oba naráz) na tomto počítači:
- * stránka konektory najde na http://127.0.0.1:7895–7897, dlouhým dotazem si vyzvedává nástroje, které Claude zavolal,
+ * stránka konektory najde na http://127.0.0.1:7895–7904, dlouhým dotazem si vyzvedává nástroje, které Claude zavolal,
  * provede je (ai/tools.js) a pošle výsledek zpět. Nic nejde přes internet – jen mezi Chrome a Claude Desktop.
  * Stav (window.__pzAI) čte AI panel (static/ai-web.html). */
 const { createTools } = require('./tools');
@@ -8,7 +8,8 @@ const T = require('./transcripts');
 const vfs = require('../shims/vfs');
 const CLq = require('../../src/core/captionlayout');
 
-const PORTS = [7895, 7896, 7897];
+// musí odpovídat connector/server/index.js (10 portů: Desktop ve 2 instancích + relace Claude Code + Codex)
+const PORTS = [7895, 7896, 7897, 7898, 7899, 7900, 7901, 7902, 7903, 7904];
 /* Výchozí přesnost přepisu (kolo 2, změřeno na vzorku test/asr-ref): viz team/log.md. */
 const DEFAULT_QUALITY = 'accurate';
 /* Přesné je proti Standardnímu pomalejší ACC_SLOWER× (změřeno na simulaci notebooku, kolo 3 – team/log.md). */
@@ -156,6 +157,7 @@ async function pollPort(port, info) {
   }
 }
 let misses = 0;
+let round = 0;
 let claimUntil = 0; // „AI pracuj v téhle kartě“ (zadání z panelu, nebo __pzAI.claim()) – konektor se přichytí sem
 /** Konektoru hned říct, že AI má pracovat v téhle kartě (zadání z panelu) – jinak by se to dozvěděl až s dalším /next. */
 function claimTab() { for (const p of conns.keys()) fetch(`http://127.0.0.1:${p}/claim?tab=${TAB}`, { cache: 'no-store' }).catch(() => {}); }
@@ -163,8 +165,12 @@ let kick = null;
 async function loop() {
   for (;;) {
     let blocked = false;
-    // bez připojení stačí většinou první port (konektor bere první volný od 7895), ostatní jen každé 4. kolo
-    const scan = conns.size || misses % 4 === 0 ? PORTS : PORTS.slice(0, 1);
+    // bez připojení stačí většinou první port (konektor bere první volný od 7895), ostatní jen každé 4. kolo;
+    // s připojením jen 2 porty nad nejvyšším připojeným (konektory se řadí od 7895), celý rozsah každé 6. kolo
+    round++;
+    const top = conns.size ? Math.max(...conns.keys()) : PORTS[0];
+    const scan = !conns.size ? (misses % 4 === 0 ? PORTS : PORTS.slice(0, 1))
+      : round % 6 === 0 ? PORTS : PORTS.filter((p) => p <= top + 2);
     for (const p of scan) {
       if (conns.has(p)) continue;
       try { const j = await hello(p); if (j) { misses = 0; pollPort(p, j); } } catch (e) { if (e && e.name === 'TypeError' && /permission|denied|blocked/i.test(e.message)) blocked = true; }

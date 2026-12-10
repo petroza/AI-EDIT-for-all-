@@ -21,7 +21,7 @@ Webová verze střižny PZ AI Cut: https://pz-ai-cut.pages.dev (Google Chrome / 
      Mac `curl -fsSL https://pz-ai-cut.pages.dev/codex/install.sh | sh`. Stáhne konektor do `~/.pz-ai-cut` a zapíše
      `[mcp_servers.pz-ai-cut]` do `~/.codex/config.toml` (záloha `.bak-pz-ai-cut`). Node: systémový, jinak ten
      z aplikace Codex (`start.cmd` / `start.sh`). Ověřeno na Windows se skutečným Codexem; Mac neověřen.
-  Claude i Codex můžou být připojené naráz (porty 7895–7897). Je-li střižna otevřená ve víc kartách, úkoly jdou do
+  Claude i Codex můžou být připojené naráz (porty 7895–7904, až 10 klientů naráz – Claude Desktop, relace Claude Code, Codex). Je-li střižna otevřená ve víc kartách, úkoly jdou do
   karty, se kterou se naposledy pracovalo.
 - **Formát pro sítě (9:16, 4:5, 1:1):** `ai/reframe.js` – výřez podle obličeje jako Auto Reframe na desktopu: střihy
   kamery uvnitř klipu (porovnání zmenšených snímků, upřesnění na snímek) → klip se rozřízne (jen obraz), v každém

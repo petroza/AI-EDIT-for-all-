@@ -11,8 +11,9 @@
 const http = require('http');
 const { TOOLS, INSTRUCTIONS } = require('./tools');
 
-const VERSION = '1.4.0';
-const PORTS = [7895, 7896, 7897];
+const VERSION = '1.4.1';
+// 10 portů: Claude Desktop běží i ve 2 instancích (chat + agent), k tomu každá relace Claude Code a Codex – 3 nestačily
+const PORTS = [7895, 7896, 7897, 7898, 7899, 7900, 7901, 7902, 7903, 7904];
 const ORIGINS_ALL = [
   'https://pz-ai-cut.pages.dev',
   'http://127.0.0.1:8791', 'http://localhost:8791',
