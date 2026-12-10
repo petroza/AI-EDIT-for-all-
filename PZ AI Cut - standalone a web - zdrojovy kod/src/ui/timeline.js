@@ -222,7 +222,7 @@ function createTimeline(app) {
     let inner = `<span class="cl">${c.linkId ? '' : `<b class="unl" title="${window.TN && window.TN.lang === 'cs' ? 'Nepropojený klip (obraz a zvuk zvlášť)' : 'Unlinked clip'}">⛓</b> `}${name}${c.gainDb ? ` <i>${c.gainDb > 0 ? '+' : ''}${c.gainDb} dB</i>` : ''}</span>`;
     // „fx“ odznak jako v Premiere – zbarvený, když má klip úpravu (vyplnění snímku, hlasitost, prolnutí)
     const fxOn = (c.kind === 'video' && (c.fit === 'cover' || (c.scale && c.scale !== 1))) || (c.kind === 'audio' && (c.gainDb || c.fadeIn || c.fadeOut || c.xIn));
-    if (w > 34) inner += `<span class="fx${fxOn ? ' on' : ''}" title="${fxOn ? 'Effects applied' : 'Effects'}">fx</span>`;
+    if (w > 34 && fxOn) inner += `<span class="fx on" title="Effects applied">fx</span>`; // jen když klip něco má (Premiere ukazuje šedé fx všude, tady by byl jen šum)
     if (c.kind === 'audio') {
       if (c.fadeIn) inner += `<div class="fade in" style="width:${Math.max(3, xOf(c.fadeIn))}px"></div>`;
       if (c.xIn > 0) inner += `<div class="fade in xf" title="Constant Power" style="width:${Math.max(3, xOf(c.xIn / 2))}px"></div>`;
