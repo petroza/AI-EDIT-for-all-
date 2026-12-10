@@ -85,7 +85,8 @@ const ctx = {
     });
   },
   report(a) {
-    if ((a.done || a.error) && S.working && (!a.id || a.id === S.working.id)) S.working = null;
+    const w = S.working;
+    if ((a.done || a.error) && w && (!a.id || a.id === w.id)) { S.working = null; if (a.done && !a.error && w.socky) sockyAfter(w); }
     addLog(a.error ? 'err' : a.done ? 'ok' : 'info', a.message);
   },
 };
@@ -93,8 +94,9 @@ const ctx = {
  * podruhé; čekající zadání panel ukazuje a dají se zrušit (__pzAI.removeTask). AI je dostává po jednom – v zadání vidí,
  * kolik dalších čeká (waiting). */
 const normTask = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
-function taken(t) { t.waiting = S.tasks.length; S.working = { id: t.id, text: t.text, at: Date.now() }; }
+function taken(t) { S.stopped = false; t.waiting = S.tasks.length; S.working = { id: t.id, text: t.text, at: Date.now(), socky: !!t.socky }; }
 const tools = createTools(ctx);
+let stopSeq = 0; // zvýší se při Zastavit – rozběhlý Socky pozná, že se má přestat
 
 /* SOCKY – automat pro sociální sítě (bez AI): otevřená sekvence → 9:16, 4:5 a 1:1 (výřez podle obličejů, úklid krajů klipů),
  * každá verze jako NOVÁ sekvence s titulky z přepisu (vzhled podle formátu). Původní sekvence se nemění. Formáty, které z ní
@@ -110,8 +112,9 @@ window.__pzSocky = async function (onStatus) {
   const todo = SOCKY.filter((f) => ratio >= f[1] / f[2] + 0.02), notes = [];
   for (const f of SOCKY) if (!todo.includes(f)) notes.push(f[0] + ': skipped – the sequence is not wider than that format');
   if (!todo.length) throw new Error('„' + s.name + '“ is ' + s.width + '×' + s.height + ' – Socky need a wider sequence (16:9). Open the original sequence.');
-  const names = []; let captions = 0;
+  const names = []; let captions = 0; const seq0 = stopSeq;
   for (const [label, n, d, w, h] of todo) {
+    if (stopSeq !== seq0) { notes.push('stopped by the user'); break; }
     say('Socky: ' + label + ' – following faces…');
     const r = await window.__pzReframe(s, n, d, w, h);
     names.push(r.name);
@@ -121,11 +124,29 @@ window.__pzSocky = async function (onStatus) {
       try { await tools.add_captions({ name: ns.id }); captions++; } catch (e) { notes.push(label + ': no captions (' + (e && e.message || e) + ')'); }
     } else if (ns) captions++;
   }
+  if (!names.length) throw new Error('Stopped.');
   return { names, captions, notes };
 };
+/* Zadání ze Socky dokončila AI (report_task done) → aplikace sama udělá 9:16, 4:5 a 1:1 s titulky z toho, co AI vystřihla.
+ * Stav jde do panelu přes S.sockyMsg (panel ho zobrazí ve stavovém řádku). */
+async function sockyAfter(w) {
+  const msg = (m) => { S.sockyMsg = m; emit(); };
+  try {
+    const app = window.TN.app;
+    const made = S.result && S.result.at >= w.at ? app.project.sequences.find((x) => x.name === S.result.name) : null;
+    if (made) app.openSequence(made.id);
+    msg({ phase: 'working', text: 'Socky: formats and captions…', noSeq: !made });
+    const r = await window.__pzSocky((t) => msg({ phase: 'working', text: t }));
+    addLog('ok', 'Socky: ' + r.names.length + ' formats with captions');
+    msg({ phase: 'done', r, from: made ? made.name : null });
+  } catch (e) {
+    addLog('err', 'Socky: ' + (e && e.message || e));
+    msg({ phase: 'err', text: String(e && e.message || e) });
+  }
+}
 
-function addTask(text) {
-  const t = { id: 't' + (++taskSeq), text: String(text).trim(), seconds: 0, at: Date.now() };
+function addTask(text, opts) {
+  const t = { id: 't' + (++taskSeq), text: String(text).trim(), seconds: 0, at: Date.now(), socky: !!(opts && opts.socky) };
   if (!t.text) return null;
   const n = normTask(t.text);
   // AI na stejném zadání pracuje (nejdéle 30 min – pak už jde spíš o nový pokus) nebo stejné zadání ještě čeká
@@ -162,6 +183,11 @@ async function hello(port) {
 
 async function run(job, port) {
   const silent = job.tool === 'wait_task' || job.tool === 'report_task';
+  if (S.stopped && !silent) {
+    addLog('info', 'Stopped by the user – ' + (LABEL[job.tool] || job.tool) + ' not run');
+    await fetch(`http://127.0.0.1:${port}/result`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: job.id, ok: false, error: 'STOP: the user cancelled this task in the panel. Do not call any more editing tools for it and do not undo anything – just call report_task (error: true, a one-line note) and then wait_task for the next task.' }) });
+    return;
+  }
   if (!silent) addLog('call', LABEL[job.tool] || job.tool);
   S.lastCall = Date.now();
   let body;
@@ -199,7 +225,6 @@ async function pollPort(port, info) {
   // Claude Desktop v režimu agenta (Cowork) se hlásí jako „local-agent-mode-…“ – pro uživatele je to taky Claude
   conns.set(port, { client: /^local-agent-mode/i.test(info.client || '') ? 'Claude' : (info.client || 'Claude') });
   syncState();
-  addLog('info', conns.get(port).client + ' connected');
   for (;;) {
     try {
       touch();
@@ -247,6 +272,17 @@ window.__pzAI = {
   get state() { return S; },
   on(f) { listeners.add(f); f(S); return () => listeners.delete(f); },
   addTask,
+  call: (name, args) => tools[name](args || {}), // pro testy: nástroj přes stejný kontext jako konektor
+  /* Okamžité zastavení (tlačítko Zastavit): smaže čekající zadání, odpojí rozdělané a AI dál nedostane žádný nástroj – každé další
+   * volání dostane STOP, dokud si nevezme nové zadání. Rozběhlý nástroj dojede (nejde přerušit), nic dalšího se nespustí. */
+  stop() {
+    const had = S.tasks.length + (S.working ? 1 : 0);
+    if (S.working) S.stopped = true;
+    S.tasks.length = 0; S.working = null; S.sockyMsg = null; stopSeq++;
+    ctx.progress('', 1); syncListening();
+    if (had) addLog('info', 'Stopped by the user');
+    emit(); return had;
+  },
   clearTasks() { if (S.tasks.length) { S.tasks.length = 0; addLog('info', 'Waiting tasks cleared (new project)'); } S.working = null; emit(); },
   removeTask(id) { const i = S.tasks.findIndex((x) => x.id === id); if (i < 0) return false; S.tasks.splice(i, 1); addLog('info', 'Waiting task cancelled'); syncListening(); emit(); return true; },
   engine: () => T.device().then((d) => d.dev), // 'wasm' (procesor) | 'webgpu' (grafika) – na čem běží přepis

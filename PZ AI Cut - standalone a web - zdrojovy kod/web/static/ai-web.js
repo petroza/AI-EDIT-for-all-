@@ -204,6 +204,39 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     });
   }
 
+  /* Socky: AI sama zvolí nejvhodnější stopáž a vystřihne to, co je pro sítě ideální; formáty a titulky pak udělá aplikace (bridge.js). */
+  var SOCKY_P = {
+    en: 'Socky – the best cut for social media, fully automatic. From this material pick the best part and choose the length yourself according to the content (usually 20–45 s): one complete thought that stands on its own, a strong hook in the first 3 seconds, ending on a clean pause. Do not cut a word or a sentence in the middle; remove filler, slips and long pauses but let the punchline breathe. Make ONE new sequence (build_sequence_from_transcript), check it with audit_sequence and fix what it reports (swap sentences). Do NOT add captions, a headline or any graphics, and do not reframe – the app makes 9:16, 4:5 and 1:1 with captions itself once you call report_task with done. Finish with a short note: which sentences you used and why.',
+    cs: 'Socky – nejlepší výsek pro sociální sítě, plně automaticky. Z tohoto materiálu vyber to nejlepší a stopáž zvol sám podle obsahu (obvykle 20–45 s): jedna celá myšlenka, která obstojí sama, silný hák v prvních 3 sekundách, konec v čisté pauze. Neutínej slovo ani větu; vyhoď vatu, přeřeknutí a dlouhé pauzy, ale nech pointě vydechnout. Udělej JEDNU novou sekvenci (build_sequence_from_transcript), zkontroluj ji přes audit_sequence a oprav, co hlásí (vyměň věty). NEPŘIDÁVEJ titulky, nadpis ani žádnou grafiku a nepřevádíš formát – 9:16, 4:5 a 1:1 s titulky udělá aplikace sama, až zavoláš report_task s done. Na konci stručně napiš, které věty jsi použil a proč.'
+  };
+  var sockyNext = false;
+  function sockyDoneText(r, from) {
+    return L('Socky done' + (from ? ' from „' + from + '“' : '') + ': ' + r.names.length + ' new sequence(s) (' + r.names.join(', ') + '), ' + r.captions + ' with captions; the original stays.' + (r.notes.length ? ' ' + r.notes.join('; ') + '.' : '') + ' Check the framing: Sequence → Auto Reframe → Check Framing per Shot.',
+      'Socky hotovo' + (from ? ' z „' + from + '“' : '') + ': ' + r.names.length + ' nové sekvence (' + r.names.join(', ') + '), ' + r.captions + ' s titulky; původní zůstává.' + (r.notes.length ? ' ' + r.notes.join('; ') + '.' : '') + ' Výřez zkontroluješ v Sekvence → Auto Reframe → Kontrola výřezu po záběrech.');
+  }
+  var sockyShown = null;
+  function showSockyMsg(m) {
+    if (!m || m === sockyShown) return;
+    sockyShown = m;
+    if (m.phase === 'working') fmtMsg(m.text.replace(/^Socky: /, CS ? 'Socky: ' : 'Socky: '));
+    else if (m.phase === 'done') fmtMsg(sockyDoneText(m.r, m.from), m.r.captions < m.r.names.length ? 'warn' : 'ok');
+    else fmtMsg((CS ? 'Socky se nepovedly: ' : 'Socky failed: ') + m.text, 'err');
+  }
+  /* Klik na Socky: je-li AI připojená, dostane vnitřní zadání (stopáž i výběr střihu si zvolí sama) a po jeho dokončení
+   * aplikace sama převede výsledek na 9:16, 4:5 a 1:1 s titulky; bez AI se jen převede otevřená sekvence. */
+  function sockyClick() {
+    var st = AI && AI.state;
+    if (st && st.state === 'connected') {
+      sockyNext = true; preset.dur = ''; preset.fmt = ''; renderPresets();
+      $('task').value = CS ? SOCKY_P.cs : SOCKY_P.en;
+      sendLock = 0; $('send').onclick();
+      fmtMsg(L('Socky: the AI is choosing the best cut and its length; then the app makes 9:16, 4:5 and 1:1 with captions.', 'Socky: AI vybírá nejlepší výsek a jeho stopáž; pak aplikace udělá 9:16, 4:5 a 1:1 s titulky.'));
+    } else {
+      fmtMsg(L('The AI is not connected – Socky converts just the open sequence (picking the best cut is the AI\'s job).', 'AI není připojená – Socky převedou jen otevřenou sekvenci (výběr nejlepšího výseku dělá AI).'));
+      sockyNow();
+    }
+  }
+
   var QUICK = [
     { en: 'Socials', cs: 'Socky', auto: true },
     { en: 'Teaser', cs: 'Upoutávka', dur: '20', fmt: '9:16', p: { en: 'Make a news-style teaser: 2–4 short strong beats, a hook right at the start, tension at the end. New sequence with captions and a short headline at the top.', cs: 'Udělej upoutávku ve stylu zpravodajství: 2–4 krátké silné údery, hák hned na začátku, napětí na konec. Nová sekvence s titulky a krátkým nadpisem nahoře.' } },
@@ -232,7 +265,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     var quick = h('div', { class: 'quick' });
     QUICK.forEach(function (q) {
       quick.appendChild(h('button', { id: q.en === 'Captions' ? 'qCap' : undefined, text: CS ? q.cs : q.en, onclick: function () {
-        if (q.auto) { sockyNow(); return; }
+        if (q.auto) { sockyClick(); return; }
         // bez připojené AI udělá titulky aplikace sama z přepisu (Sekvence → Titulky → Vytvořit titulky z přepisu)
         if (q.en === 'Captions' && !(AI && AI.state.state === 'connected') && parent.TN && parent.TN.app) { parent.TN.app.cmd('captionsFromTranscript'); return; }
         $('task').value = CS ? q.p.cs : q.p.en;
@@ -251,6 +284,10 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     pane.appendChild(h('div', { class: 'queue hidden', id: 'queue' }));
     pane.appendChild(h('div', { class: 'aiNow', id: 'aiNow' }, [h('span', { class: 'ndot', id: 'aiNowDot' }), h('span', { id: 'aiNowText', class: 'grow' })]));
     pane.appendChild(h('div', { class: 'row' }, [h('button', { class: 'btn primary grow', id: 'send', text: L('Send to AI', 'Poslat AI') })]));
+    pane.appendChild(h('div', { class: 'row hidden', id: 'stopRow' }, [h('button', { class: 'btn grow stopbtn', id: 'stopBtn', text: L('■ Stop now', '■ Zastavit hned'), title: L('Cancels the waiting tasks and tells the AI to stop – nothing more will be changed in the project.', 'Zruší čekající zadání a řekne AI, ať přestane – v projektu se už nic dalšího nezmění.'), onclick: function () {
+      var n = AI && AI.stop ? AI.stop() : 0;
+      showWarn(n ? L('Stopped. The AI gets a STOP on its next step and changes nothing more; the waiting tasks are cancelled. Already finished changes stay – undo them with Ctrl+Z.', 'Zastaveno. AI dostane při dalším kroku STOP a už nic nezmění; čekající zadání jsou zrušená. Co už se stihlo, zůstává – vrať Ctrl+Z.') : L('Nothing is running.', 'Nic neběží.'));
+    } })]));
     pane.appendChild(h('div', { class: 'hint warn hidden', id: 'sendWarn' }, [h('div', { id: 'sendWarnText' }), h('div', { class: 'row hidden', id: 'sendWarnAct', style: 'margin-top:6px' }, [
       h('button', { class: 'btn small', id: 'reopen', text: L('Open Claude again', 'Otevřít Claude znovu'), onclick: function () { openClaude(); } }),
       copyBtn(function () { return MAGIC; }, L('Copy the sentence', 'Zkopírovat větu')),
@@ -372,6 +409,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
   }
   function render(S) {
     renderQueue(S);
+    if ($('stopRow')) $('stopRow').classList.toggle('hidden', !((S.tasks && S.tasks.length) || S.working));
     var on = S.state === 'connected';
     var who = (S.clients && S.clients.length) ? S.clients.join(' + ') : 'AI';
     var many = S.clients && S.clients.length > 1;
@@ -402,6 +440,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
       : aiKind === 'codex'
         ? L('Waiting for Codex… it connects once a conversation in Codex is running.', 'Čekám na Codex… připojí se, jakmile v něm běží konverzace.')
         : L('Waiting for the connection… it is checked automatically.', 'Čekám na připojení… zkouší se to samo.');
+    showSockyMsg(S.sockyMsg);
     var res = S.result;
     $('result').classList.toggle('hidden', !res);
     if (res) {
@@ -447,7 +486,8 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     var st = AI && AI.state, conn = !!st && st.state === 'connected', ready = !!st && st.listening;
     var ever = false; try { ever = localStorage.getItem('pzEverConnected') === '1'; } catch (e) { /* bez úložiště */ }
     var codex = codexOnly(st);
-    var added = AI ? AI.addTask(text) : null;
+    var added = AI ? AI.addTask(text, { socky: sockyNext }) : null;
+    sockyNext = false;
     if (added && added.dup) {
       showWarn(added.working ? L('The AI is already working on this exact task – it was not sent again.', 'Na přesně tomhle zadání AI už pracuje – podruhé se neposlalo.')
         : L('The same task is already waiting – it was not sent again.', 'Stejné zadání už čeká – podruhé se neposlalo.'));
