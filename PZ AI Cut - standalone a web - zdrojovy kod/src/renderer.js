@@ -52,7 +52,15 @@ const app = {
   seqDuration,
   snapToFrame(t) { const s = app.seq(); return s ? E.snapT(s, t) : t; },
 
-  status(msg, err) { const el = $('status'); el.textContent = msg || 'Ready'; el.classList.toggle('err', !!err); },
+  status(msg, err) {
+    const el = $('status'); el.textContent = msg || 'Ready'; el.classList.toggle('err', !!err);
+    // hláška po pár sekundách zmizí (dřív visela „Importováno: 1“ celou dobu střihu); průběh (…, %) se obnovuje sám
+    clearTimeout(app._statusTimer);
+    if (msg && !/…$|\.\.\.$|%|^Importing|^Export|^Reframing|^Transcrib/.test(String(msg))) {
+      const seq = app._statusSeq = (app._statusSeq || 0) + 1; // text mezitím přeložil překladač, proto se neporovnává text
+      app._statusTimer = setTimeout(() => { if (app._statusSeq === seq) { el.textContent = 'Ready'; el.classList.remove('err'); } }, err ? 12000 : 6000);
+    }
+  },
   toast(msg, err) {
     // důležitá hláška (obnovené změny) drží 9 s – další počká, až dočte (vzhled S7: přepsala ji hláška o offline médiu)
     if (app._toastHold > Date.now()) { const w = app._toastHold - Date.now() + 100; setTimeout(() => app.toast(msg, err), w); return; }
@@ -69,6 +77,7 @@ const app = {
     try {
       const r = project.edit(label, fn);
       app.afterEdit();
+      if (label) app.status('✓ ' + label); // každá úprava něco napíše (dřív zůstávalo staré „Importováno“)
       return r;
     } catch (e) { app.toast(e.message, true); app.afterEdit(); return null; }
   },
@@ -320,6 +329,7 @@ const app = {
       const d = document.createElement('div');
       d.innerHTML = '<span></span><span class="k"></span>';
       d.firstChild.textContent = it[0];
+      d.lastChild.textContent = it[2] || '';
       if (!it[1]) d.classList.add('dis'); else d.onclick = () => { hideContextMenu(); try { it[1](); } catch (e) { app.toast(e.message, true); } };
       ctx.appendChild(d);
     }
@@ -756,6 +766,12 @@ function runCmd(name, arg) {
   } catch (e) { app.toast(e.message, true); console.error(e); }
 }
 ipcRenderer.on('cmd', (_e, name, arg) => runCmd(name, arg));
+// pravé tlačítko na monitorech (dřív nic): zdroj = In/Out, program = snímek a značka
+(function monitorMenus() {
+  const hook = (id, items) => { const el = document.getElementById(id); if (el) el.addEventListener('contextmenu', (ev) => { if (ev.target.closest('input, select')) return; ev.preventDefault(); app.popupMenu(ev.clientX, ev.clientY, items); }); };
+  hook('sourcePanel', [['Mark In', () => runCmd('markIn'), 'I'], ['Mark Out', () => runCmd('markOut'), 'O'], ['Clear In and Out', () => runCmd('clearInOut'), 'Ctrl+Shift+X'], '-', ['Insert', () => runCmd('insert'), ','], ['Overwrite', () => runCmd('overwrite'), '.']]);
+  hook('programPanel', [['Add Marker', () => runCmd('marker'), 'M'], ['Mark In', () => runCmd('markIn'), 'I'], ['Mark Out', () => runCmd('markOut'), 'O'], '-', ['Export Frame', () => runCmd('exportFrame'), 'Ctrl+Shift+E']]);
+})();
 
 function sourceEdit(mode) {
   const m = app.source.media;
@@ -815,7 +831,7 @@ const ICONS = require('./ui/icons');
 const TOOLS = [
   ['select', 'Selection Tool (V)'], ['trackfwd', 'Track Select Forward Tool (A)'], ['ripple', 'Ripple Edit Tool (B)'],
   ['rolling', 'Rolling Edit Tool (N)'], ['razor', 'Razor Tool (C)'], ['slip', 'Slip Tool (Y)'], ['hand', 'Hand Tool (H)'],
-  ['zoom', 'Zoom Tool (Z) – Alt+click zooms out'], ['type', 'Type Tool (T) – not available yet'],
+  ['zoom', 'Zoom Tool (Z) – Alt+click zooms out'], // nástroj Text a záznam komentáře jsou skryté, dokud nefungují
 ];
 function renderToolList() {
   $('toolList').innerHTML = TOOLS.map(([id, t]) =>
@@ -1103,21 +1119,22 @@ function showContextMenu(x, y, kind) {
   if (kind === 'clip') {
     const sel = [...app.sel].map((id) => s && E.findClip(s, id)).filter(Boolean);
     const linked = sel.some((f) => f.clip.linkId);
+    const fitOn = sel.length && sel.every((f) => f.clip.kind !== 'video' || f.clip.fit === 'cover');
     items = [
-      ['Ripple Delete', 'rippleDelete', 'Shift+Del'], ['Clear', 'delete', 'Del'], '-',
+      ['Cut', 'cut', 'Ctrl+X'], ['Copy', 'copy', 'Ctrl+C'], ['Paste', 'paste', 'Ctrl+V'], '-',
       [linked ? 'Unlink' : 'Link', 'toggleLink', 'Ctrl+L'],
       ['Enable', 'toggleEnable', 'Shift+E'],
       ['Audio Gain…', 'gain', 'G'],
-      ['Apply Audio Transition', 'audioFade', 'Ctrl+Shift+D'],
+      [(fitOn ? '✓ ' : '   ') + 'Set to Fill / Scale to Frame Size', 'toggleFit', ''], '-',
       ['Apply Cross Dissolve', () => applyVideoTransition('cross'), 'Ctrl+D'],
       ['Apply Dip to Black', () => applyVideoTransition('dipBlack'), ''],
       ['Apply Dip to White', () => applyVideoTransition('dipWhite'), ''],
-      ['Clear Transitions', 'removeTransitions', ''],
-      ['Set to Fill / Scale to Frame Size', 'toggleFit', ''], '-',
-      ['Copy', 'copy', 'Ctrl+C'],
+      ['Apply Audio Transition', 'audioFade', 'Ctrl+Shift+D'],
+      ['Clear Transitions', 'removeTransitions', ''], '-',
       ['Match Frame', 'matchFrame', 'F'],
       ['Open in Source Monitor', () => { const f = sel[0]; if (f) app.openSource(project.mediaById(f.clip.mediaId), { inPoint: f.clip.in, outPoint: f.clip.out, at: f.clip.in }); }, 'double-click'],
-      ...asrItems(sel[0] && project.mediaById(sel[0].clip.mediaId), true),
+      ...asrItems(sel[0] && project.mediaById(sel[0].clip.mediaId), true), '-',
+      ['Clear', 'delete', 'Del'], ['Ripple Delete', 'rippleDelete', 'Shift+Del'],
     ];
   } else if (kind === 'timelineView') {
     app.view = app.view || {};

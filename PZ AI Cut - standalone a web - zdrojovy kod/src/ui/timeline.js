@@ -45,9 +45,12 @@ function createTimeline(app) {
     // osa se právě ukazuje (první sekvence): šířku známe až po vykreslení
     if (area.clientWidth < 60) { requestAnimationFrame(() => requestAnimationFrame(() => { if (area.clientWidth >= 60) zoomFit(); })); return; }
     const d = Math.max(5, app.seqDuration(s));
-    setPps((area.clientWidth - 30) / d);
+    const w0 = area.clientWidth, p0 = (w0 - 30) / d;
+    setPps(p0);
     area.scrollLeft = 0;
     updateZoomBar();
+    // první vložení: panel se po zmizení „Není otevřená žádná sekvence“ ještě roztáhne → po vykreslení spočítat znovu (klip byl miniaturní)
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (Math.abs(area.clientWidth - w0) > 20 && Math.abs(pps - p0) < 1e-6) zoomFit(); }));
   }
 
   /* ---------- zoom/scroll lišta dole (jako Premiere): tažení = posun, táhla na koncích = zoom ---------- */
@@ -143,7 +146,6 @@ function createTimeline(app) {
     let h = `<div class="ruler-spacer">
       <div class="tl-tc" id="tlTc">${timecode(s.playhead || 0, s.fps)}</div>
       <div class="tl-hicons">
-        <button class="hi" data-act="nest" title="Insert or overwrite sequences as nests or individual clips (not available)">${I.nest}</button>
         <button class="hi ${app.snap ? 'on' : ''}" data-act="snap" title="Snap in Timeline (S)">${I.snap}</button>
         <button class="hi ${app.linkedSel ? 'on' : ''}" data-act="linked" title="Linked Selection">${I.linked}</button>
         <button class="hi" data-act="marker" title="Add Marker (M)">${I.marker}</button>
@@ -164,8 +166,7 @@ function createTimeline(app) {
         ${l.type === 'video'
           ? `<button class="ti ${t.muted ? 'off' : 'on'}" data-act="mute" title="Toggle Track Output">${t.muted ? I.eyeOff : I.eye}</button>`
           : `<button class="tl ${t.muted ? 'mute' : ''}" data-act="mute" title="Mute Track">M</button>
-             <button class="tl ${t.solo ? 'solo' : ''}" data-act="solo" title="Solo Track">S</button>
-             <button class="ti dis" title="Voice-over Record (not available)">${I.mic}</button>`}
+             <button class="tl ${t.solo ? 'solo' : ''}" data-act="solo" title="Solo Track">S</button>`}
       </div>`;
     }
     h += `<div class="th addtracks"><button class="tl" data-act="addV" title="Add Video Track">+V</button><button class="tl" data-act="addA" title="Add Audio Track">+A</button></div>`;
@@ -193,7 +194,7 @@ function createTimeline(app) {
       return;
     }
     if (act === 'addV' || act === 'addA') {
-      app.edit('Add Track', () => s.tracks[act === 'addV' ? 'video' : 'audio'].push({ clips: [], muted: false, locked: false, target: false }));
+      addTrack(act === 'addV' ? 'video' : 'audio');
       return;
     }
     const th = b.closest('.th');
@@ -670,13 +671,16 @@ function createTimeline(app) {
       if (drag.edge === 'in') t = clamp(t, c.start - c.in, clipEnd(c) - 1 / s.fps);
       else t = clamp(t, c.start + 1 / s.fps, c.start + ((m && m.duration) || Infinity) - c.in);
       drag.t = t;
-      const el = lanesEl.querySelector(`.clip[data-id="${c.id}"]`);
-      if (el) {
-        if (drag.edge === 'in') { el.style.left = xOf(t) + 'px'; el.style.width = xOf(clipEnd(c) - t) + 'px'; }
-        else el.style.width = xOf(t - c.start) + 'px';
+      const d = drag.edge === 'in' ? t - c.start : t - clipEnd(c);
+      // propojený zvuk/obraz se kreslí hned s tažením (dřív se hýbal jen uchopený klip a druhý až po puštění myši)
+      const group = (drag.alt || !app.linkedSel) ? [c] : E.linked(s, c);
+      for (const g of group) {
+        const el = lanesEl.querySelector(`.clip[data-id="${g.id}"]`);
+        if (!el) continue;
+        if (drag.edge === 'in') { el.style.left = xOf(g.start + d) + 'px'; el.style.width = xOf(Math.max(1 / s.fps, clipEnd(g) - g.start - d)) + 'px'; }
+        else el.style.width = xOf(Math.max(1 / s.fps, clipEnd(g) + d - g.start)) + 'px';
         el.classList.add('ghost');
       }
-      const d = drag.edge === 'in' ? t - c.start : t - clipEnd(c);
       app.status(`${drag.ripple ? 'Ripple Edit' : 'Trim'} ${d >= 0 ? '+' : '−'}${timecode(Math.abs(d), s.fps)} · source ${timecode(c.in + (t - c.start), s.fps)}`);
     } else if (drag.type === 'marquee') {
       const r = area.getBoundingClientRect();
@@ -696,6 +700,23 @@ function createTimeline(app) {
     }
   });
 
+  // bublina u myši při tažení: o kolik a nová délka (dřív jen vlevo dole ve stavovém řádku)
+  const dragTip = document.createElement('div');
+  dragTip.className = 'drag-tip'; dragTip.style.display = 'none'; document.body.appendChild(dragTip);
+  let tipFrom = '';
+  window.addEventListener('mousedown', () => { tipFrom = ($('status') || {}).textContent || ''; }, true);
+  window.addEventListener('mousemove', (ev) => {
+    const txt = ($('status') || {}).textContent || '';
+    if (!drag || txt === tipFrom || !/^(Move|Trim|Ripple Edit|Slip|Rolling Edit|Pohyb|Zkrácení|Střih|Posun|Přesun|Cross|Dip|Prolínačka|Zatmívačka)/.test(txt)) { dragTip.style.display = 'none'; return; }
+    dragTip.textContent = txt;
+    dragTip.style.display = 'block';
+    dragTip.style.left = Math.min(ev.clientX + 16, window.innerWidth - dragTip.offsetWidth - 6) + 'px';
+    dragTip.style.top = Math.max(4, ev.clientY - 34) + 'px';
+  });
+  window.addEventListener('mouseup', () => { dragTip.style.display = 'none'; }, true);
+
+  // po puštění myši nechat potvrzení úpravy („✓ Zkrácení“), prázdný stav jen když se nic nezměnilo
+  const endDragStatus = () => { if (!/^✓/.test($('status').textContent)) app.status(''); };
   let lastUp = {};
   window.addEventListener('mouseup', (ev) => {
     lastUp = { ctrl: ev.ctrlKey, alt: ev.altKey };
@@ -724,7 +745,7 @@ function createTimeline(app) {
     if (d.type === 'roll') {
       if (d.moved && Math.abs(d.d) > 1e-6) app.edit('Rolling Edit', () => E.rollEdit(s, d.left.id, d.right.id, d.d, { unlinked: d.alt || !app.linkedSel, mediaDuration: d.mediaDuration }));
       else render();
-      app.status('');
+      endDragStatus();
       return;
     }
     if (d.type === 'move' && d.moved && (Math.abs(d.dt) > 1e-6 || d.dTrack)) {
@@ -751,7 +772,7 @@ function createTimeline(app) {
       app.selectionChanged();
       render();
     } else render();
-    app.status('');
+    endDragStatus();
   });
 
   lanesEl.addEventListener('dblclick', (ev) => {
@@ -786,9 +807,35 @@ function createTimeline(app) {
         const tr = s.tracks[kind][ti];
         let a = 0, b = Infinity;
         for (const c of tr.clips) { if (clipEnd(c) <= t) a = Math.max(a, clipEnd(c)); if (c.start >= t) b = Math.min(b, c.start); }
-        if (isFinite(b) && b > a) { app.gapSel = { kind, ti, start: a, end: b, t }; render(); app.contextMenu(ev.clientX, ev.clientY, 'gap'); }
+        if (isFinite(b) && b > a) { app.gapSel = { kind, ti, start: a, end: b, t }; render(); app.contextMenu(ev.clientX, ev.clientY, 'gap'); return; }
       }
+      app.popupMenu(ev.clientX, ev.clientY, [
+        ['Paste', () => app.cmd('paste'), 'Ctrl+V'], ['Add Marker', () => app.cmd('marker'), 'M'], '-',
+        ['Zoom to Sequence', () => app.cmd('zoomFit'), '\\'], ['Add Video Track', () => addTrack('video')], ['Add Audio Track', () => addTrack('audio')],
+      ]);
     }
+  });
+
+  function addTrack(kind) {
+    const s = seq(); if (!s) return;
+    app.edit('Add Track', () => s.tracks[kind].push({ clips: [], muted: false, locked: false, target: false }));
+  }
+  heads.addEventListener('contextmenu', (ev) => {
+    const th = ev.target.closest('.th'), s = seq();
+    if (!th || !th.dataset.kind || !s) return;
+    ev.preventDefault();
+    const kind = th.dataset.kind, ti = Number(th.dataset.ti), tr = s.tracks[kind] && s.tracks[kind][ti];
+    if (!tr) return;
+    const canDel = tr.clips.length === 0 && s.tracks[kind].length > 1;
+    app.popupMenu(ev.clientX, ev.clientY, [
+      ['Add Video Track', () => addTrack('video')], ['Add Audio Track', () => addTrack('audio')], '-',
+      [canDel ? 'Delete Track' : 'Delete Track (only an empty track)', canDel ? () => app.edit('Delete Track', () => { s.tracks[kind].splice(ti, 1); }) : null],
+    ]);
+  });
+  ruler.addEventListener('contextmenu', (ev) => {
+    if (!seq()) return;
+    ev.preventDefault();
+    app.popupMenu(ev.clientX, ev.clientY, [['Add Marker', () => app.cmd('marker'), 'M'], ['Mark In', () => app.cmd('markIn'), 'I'], ['Mark Out', () => app.cmd('markOut'), 'O'], '-', ['Zoom to Sequence', () => app.cmd('zoomFit'), '\\']]);
   });
 
   /* ---------- pravítko: playhead ---------- */

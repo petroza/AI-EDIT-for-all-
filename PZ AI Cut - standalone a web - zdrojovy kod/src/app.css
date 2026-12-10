@@ -608,3 +608,4 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):focus-visible, se
 #exFmt, #exEnc, #exLoud, #exRange { margin-right: 34.8px; min-width: 0; width: 0; flex: 1; }
 #exInfo { white-space: normal; }
 .th.captions .cap-style.on { background: #5b3fd0; border-color: #8b5cf6; color: #fff; }
+.drag-tip { position: fixed; z-index: 9999; pointer-events: none; background: #0d1117; color: #e6edf3; border: 1px solid #5b8cff; border-radius: 4px; padding: 3px 7px; font: 600 11px 'Segoe UI', sans-serif; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.5); }

@@ -241,7 +241,7 @@ function createProjectPanel(app) {
     ev.preventDefault();
     lastCtx = { x: ev.clientX, y: ev.clientY };
     const el = ev.target.closest('.pi');
-    if (!el) { app.popupMenu(ev.clientX, ev.clientY, [[L('New Folder', 'Nová složka'), () => newFolder()]]); return; }
+    if (!el) { app.popupMenu(ev.clientX, ev.clientY, [[L('Import…', 'Importovat…'), () => app.cmd('import'), 'Ctrl+I'], [L('New Sequence…', 'Nová sekvence…'), () => app.cmd('newSequence'), 'Ctrl+N'], [L('New Folder', 'Nová složka'), () => newFolder()]]); return; }
     if (el.dataset.type === 'up') return;
     selected = { type: el.dataset.type, id: el.dataset.id };
     render();
