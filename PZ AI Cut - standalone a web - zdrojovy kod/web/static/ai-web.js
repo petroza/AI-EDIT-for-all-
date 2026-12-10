@@ -261,7 +261,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     ]));
 
     pane.appendChild(h('div', { class: 'label', text: L('Task', 'Zadání') }));
-    pane.appendChild(h('textarea', { id: 'task', placeholder: L('E.g.: Pick the best moments and make an edit for Instagram.', 'Např.: Vyber nejlepší momenty a udělej sestřih pro Instagram.') }));
+    pane.appendChild(h('textarea', { id: 'task', placeholder: L('E.g.: Pick the best moments and make an edit for Instagram.  (Enter = send, Shift+Enter = new line)', 'Např.: Vyber nejlepší momenty a udělej sestřih pro Instagram.  (Enter = odeslat, Shift+Enter = nový řádek)') }));
     var quick = h('div', { class: 'quick' });
     QUICK.forEach(function (q) {
       quick.appendChild(h('button', { id: q.en === 'Captions' ? 'qCap' : undefined, text: CS ? q.cs : q.en, onclick: function () {
@@ -283,7 +283,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     ]));
     pane.appendChild(h('div', { class: 'queue hidden', id: 'queue' }));
     pane.appendChild(h('div', { class: 'aiNow', id: 'aiNow' }, [h('span', { class: 'ndot', id: 'aiNowDot' }), h('span', { id: 'aiNowText', class: 'grow' })]));
-    pane.appendChild(h('div', { class: 'row' }, [h('button', { class: 'btn primary grow', id: 'send', text: L('Send to AI', 'Poslat AI') })]));
+    pane.appendChild(h('div', { class: 'row hidden' }, [h('button', { class: 'btn primary grow', id: 'send', text: L('Send to AI', 'Poslat AI') })]));
     pane.appendChild(h('div', { class: 'row hidden', id: 'stopRow' }, [h('button', { class: 'btn grow stopbtn', id: 'stopBtn', text: L('■ Stop now', '■ Zastavit hned'), title: L('Cancels the waiting tasks and tells the AI to stop – nothing more will be changed in the project.', 'Zruší čekající zadání a řekne AI, ať přestane – v projektu se už nic dalšího nezmění.'), onclick: function () {
       var n = AI && AI.stop ? AI.stop() : 0;
       showWarn(n ? L('Stopped. The AI gets a STOP on its next step and changes nothing more; the waiting tasks are cancelled. Already finished changes stay – undo them with Ctrl+Z.', 'Zastaveno. AI dostane při dalším kroku STOP a už nic nezmění; čekající zadání jsou zrušená. Co už se stihlo, zůstává – vrať Ctrl+Z.') : L('Nothing is running.', 'Nic neběží.'));
@@ -528,7 +528,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
   $('resStyle').onclick = function () { var T = openResult(); if (T) T.app.cmd('captionStyle'); };
   $('resExport').onclick = function () { var T = openResult(); if (T) T.app.cmd('export'); };
   $('resExportAll').onclick = function () { var T = openResult(); if (T) T.app.cmd('exportSocial'); };
-  $('task').addEventListener('keydown', function (e) { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('send').click(); });
+  $('task').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('send').click(); } });
   $('quality').onchange = function () { AI.setQuality($('quality').value); };
   $('auto').onchange = function () { AI.setAuto($('auto').checked); };
   // zkratky střižny fungují i s fokusem v panelu (mimo psaní)
