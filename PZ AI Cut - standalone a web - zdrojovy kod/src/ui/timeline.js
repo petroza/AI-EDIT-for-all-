@@ -152,7 +152,7 @@ function createTimeline(app) {
     for (const l of lanes) {
       if (l.type === 'vspace') { h += `<div class="th vspace" style="height:${l.h}px"></div>`; continue; }
       if (l.type === 'sep') { h += '<div class="th sep"></div>'; continue; }
-      if (l.type === 'captions') { h += `<div class="th captions" style="height:${CAP_H}px"><span class="dim">C1 · Captions</span><button class="cap-style" title="Caption style">Aa</button></div>`; continue; }
+      if (l.type === 'captions') { h += `<div class="th captions" style="height:${CAP_H}px"><span class="dim">C1 · Captions</span><button class="cap-style${document.getElementById('sourcePanel') && document.getElementById('sourcePanel').classList.contains('show-txt') ? ' on' : ''}" title="Caption style">Aa</button></div>`; continue; }
       const t = s.tracks[l.type][l.ti];
       const nm = (l.type === 'video' ? 'V' : 'A') + (l.ti + 1);
       const tt = t.trackTarget !== false;
@@ -176,7 +176,7 @@ function createTimeline(app) {
   }
 
   heads.addEventListener('click', (ev) => {
-    if (ev.target.closest('.cap-style')) { app.cmd('captionStyle'); return; }
+    if (ev.target.closest('.cap-style')) { app.cmd('captionStyleToggle'); return; }
     const b = ev.target.closest('[data-act]');
     if (!b) return;
     const s = seq();
@@ -595,8 +595,11 @@ function createTimeline(app) {
       let d = L.mode === 'center' ? drag.dur0 + 2 * dt * (drag.edge === 'r' ? 1 : -1) : L.mode === 'right' ? drag.dur0 + dt : drag.dur0 - dt;
       d = clamp(Math.round(d * s.fps) / s.fps, L.min, L.max);
       drag.dur = d;
-      const x = L.mode === 'center' ? xOf(c.start - d / 2) : L.mode === 'right' ? xOf(c.start) : xOf(clipEnd(c) - d);
-      drag.el.style.left = x + 'px'; drag.el.style.width = Math.max(6, xOf(d)) + 'px';
+      // po stisku myši se časová osa překreslila → prvek přechodu je nový; najít ho znovu (jinak se tahá neviditelná kopie)
+      const find = (cid, sd) => lanesEl.querySelector(`.trans[data-clip="${cid}"][data-side="${sd}"]`);
+      const put = (el, x, w) => { if (el) { el.style.left = x + 'px'; el.style.width = Math.max(6, xOf(w)) + 'px'; el.title = `${TRANS_LABEL[L.clip[drag.side].type]} · ${d.toFixed(2)} s`; } };
+      put(find(drag.clipId, drag.side), L.mode === 'center' ? xOf(c.start - d / 2) : L.mode === 'right' ? xOf(c.start) : xOf(clipEnd(c) - d), d);
+      if (L.partner) { const pc = L.partner.clip; put(find(pc.id, L.partner.side), L.partner.side === 'vIn' ? xOf(pc.start) : xOf(clipEnd(pc) - d), d); }
       app.status(`${TRANS_LABEL[L.clip[drag.side].type]} · ${timecode(d, s.fps)} (${d.toFixed(2).replace('.', TN_DEC())} s)${d >= L.max - 1e-6 ? ' · max' : ''}`);
       return;
     }

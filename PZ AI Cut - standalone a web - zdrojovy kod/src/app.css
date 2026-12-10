@@ -607,3 +607,4 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):focus-visible, se
 .modal-box .row > label { flex: none; }
 #exFmt, #exEnc, #exLoud, #exRange { margin-right: 34.8px; min-width: 0; width: 0; flex: 1; }
 #exInfo { white-space: normal; }
+.th.captions .cap-style.on { background: #5b3fd0; border-color: #8b5cf6; color: #fff; }

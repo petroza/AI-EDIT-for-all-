@@ -186,6 +186,7 @@ function showTab(active) {
   tab.classList.toggle('open', !!box);
   tab.classList.toggle('on', !!box && active);
   src.classList.toggle('on', !(box && active));
+  document.querySelectorAll('.cap-style').forEach((b) => b.classList.toggle('on', !!box && active)); // Aa svítí, když je panel zapnutý
   if (!active && boxApp) setTimeout(() => boxApp.source.layout(), 0);
 }
 (function bindTabs() {
@@ -198,6 +199,12 @@ function showTab(active) {
 })();
 // zavření uprostřed úpravy (tažení posuvníku, psaní) úpravu uloží jako krok Zpět
 function close() { if (box) { try { box._commit(); } catch (e) { /* sekvence mezitím zmizela */ } box.remove(); box = null; } showTab(false); }
+
+/** Tlačítko Aa na stopě titulků: první klik panel Text v obraze zapne, další ho vypne. */
+function toggle(app) {
+  const sp = document.getElementById('sourcePanel');
+  if (box && sp && sp.classList.contains('show-txt')) close(); else openCaptionStyle(app);
+}
 
 /** Zavřít bez uložení (Nový projekt / jiný projekt – rozepsaný nadpis nesmí přejít do nového projektu). */
 function discard() { if (box) { box.remove(); box = null; } showTab(false); }
@@ -212,4 +219,4 @@ function relang(app) {
   openCaptionStyle(app);
   if (!wasActive) showTab(false);
 }
-module.exports = { relangCaptionStyle: relang, syncTab, openCaptionStyle, closeCaptionStyle: close, discardCaptionStyle: discard, captionStyleToSource: toSource, commitCaptionStyle: () => { if (box) { try { box._commit(); } catch (e) { /* bez sekvence */ } } } };
+module.exports = { toggleCaptionStyle: toggle, relangCaptionStyle: relang, syncTab, openCaptionStyle, closeCaptionStyle: close, discardCaptionStyle: discard, captionStyleToSource: toSource, commitCaptionStyle: () => { if (box) { try { box._commit(); } catch (e) { /* bez sekvence */ } } } };

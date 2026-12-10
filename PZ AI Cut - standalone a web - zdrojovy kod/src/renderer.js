@@ -737,6 +737,7 @@ const commands = {
   framingReview: () => framingReview(),
   exportSocial: () => exportSocial(),
   captionStyle: () => require('./ui/captionstyle').openCaptionStyle(app),
+  captionStyleToggle: () => require('./ui/captionstyle').toggleCaptionStyle(app),
   headline: () => require('./ui/captionstyle').openCaptionStyle(app, true),
   editCaptionHere: () => { const s = app.seq(); if (!s) return; if (!(s.captions || []).length && window.__pzASR) { captionsFromTranscript(); return; } if ((s.captions || []).length) { app.transcript.show('cap'); if (app.captionList.editAtPlayhead()) return; } const i = (s.captions || []).findIndex((c) => c.start <= s.playhead + 0.001 && c.end > s.playhead); if (i >= 0) app.editCaption(i); else app.toast('No caption at the playhead'); },
   clearCaptions: () => { const s = app.seq(); if (s) app.edit('Delete Captions', () => { s.captions = []; }); },
