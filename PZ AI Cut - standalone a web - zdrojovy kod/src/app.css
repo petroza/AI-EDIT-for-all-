@@ -39,7 +39,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .brand i { font-style: normal; color: var(--dim); margin-left: 3px; }
 .proj-name { color: var(--dim); }
 .tb { padding: 3px 10px; }
-.tb.on { border-color: var(--accent); color: #fff; }
+.tb.on { border-color: var(--accent); color: #fff; background: rgba(43,102,217,.35); box-shadow: 0 0 6px rgba(90,150,255,.45); }
 .bridge { color: var(--dim); font-size: 11px; }
 .bridge.on::before { content: '●'; color: #3ecf6e; margin-right: 4px; }
 .bridge.off::before { content: '●'; color: var(--danger); margin-right: 4px; }
