@@ -441,13 +441,6 @@ async function transcribeNow(file, opts = {}, onProgress) {
   return t;
 }
 
-/**
- * Hranice střihu pro slova [a, b]. Časy vět z Whisperu v prohlížeči jsou jen přibližné (časy frází, ±0,2 s);
- * přesné časy slov (jako faster-whisper na desktopu) tu nejsou – zarovnání slov Whisperem v prohlížeči se
- * v testu rozpadalo. Změřeno na rozhovoru s přesnými časy z desktopu (test/tune-bounds.js): nejlépe vychází
- * nejtišší 20ms místo v ±0,2 s od odhadu (~50 % střihů do 40 ms od hranice slov). Proto výsledek nese
- * příznak approx a Claude dostane upozornění, ať uživatel střihy poslechne.
- */
 /** První skutečná pauza (≥ 60 ms ticha, 15 dB pod řečí) do `ahead` s za časem t0 → čas těsně před dalším nástupem řeči,
  *  nebo null. Pro „Začátek na další pauzu“ v Přepisu: časy slov bývají posunuté a začátek pak padne do konce cizí věty
  *  (redaktorka S11: „…zlomilo?“ moderátorky na začátku výroku; přepis dal „Jo,“ o 0,4 s dřív). */
@@ -464,29 +457,390 @@ async function pauseAfter(file, t0, ahead = 1.0) {
   }
   return null;
 }
-async function cutBounds(file, t, a, b) {
+/* ======================= Mapa střihů (čisté střihy vždy) =======================
+ * Jedna mapa na přepis: pauzy ve zvuku se najdou jednou a každá se přiřadí k mezeře mezi slovy k | k+1 (pauseBoundary, stejná
+ * logika jako titulky). Pro mezeru je JEDEN verdikt a DVA body odvozené z téže pauzy: konec klipu končícího slovem k (krátké
+ * doznění za poslední hláskou, nikdy do další řeči) a začátek klipu začínajícího slovem k+1 (krátký nádech před nástupem, nikdy
+ * do předchozí řeči). Hranice je čistá pro obě strany, nebo pro žádnou (dřív měly edgeIn a edgeOut každý své okno a pravidla →
+ * stejné místo dostalo dva různé verdikty, 13 z 63 hranic vět).
+ * Bod se uznává jen po změření (cleanAt): 60ms okno kolem t a 30ms okna v t ± 15 ms jsou ≥ 15 dB pod řečí v okolí (horní
+ * kvartil 20ms oken ±3 s), nebo je v t hluboký propad (≥ 30 dB). S fps se bod rovnou zaokrouhlí na hranici snímku tak, jak to udělá
+ * buildSequence (In dolů, Out nahoru), a měří se až ZAOKROUHLENÁ hodnota – střih v sekvenci je tedy přesně ten změřený.
+ * Úlomek cizího slova (burstNear): za bodem střihu (do klipu) krátký záblesk řeči < 80 ms mezi dvěma tichy – takový bod se
+ * nepřijme a zkouší se další místo v pauze (za zábleskem); nejde-li to, hranice je nečistá (why 'fragment').
+ * Dlouhé nahrávky: zvuk se dekóduje po kusech (45 s + 3,5 s okraj) a jen tam, kam se někdo ptá; po kusu zůstanou jen verdikty. */
+// surePause: ticho, ve kterém je střih jistě mezi slovy (souvislá 20ms okna pod prahem). Krátké ticho (60–90 ms) vypadá stejně jako
+// závěr neznělé souhlásky p/t/k UVNITŘ slova a časy slov z webového Whisperu (±0,2–0,6 s) ho nepotvrdí (recenze: 4 slova rozříznutá).
+// Přesné časy slov (bez approx) smí kratší pauzu (≥ 60 ms), jen když sedí na mezeru mezi slovy přepisu ±gapSlack.
+const CM = { chunk: 45, margin: 3.5, ctx: 3, frag: 0.08, minLevel: 1e-4, contrast: 2, reach: 1.3, surePause: 0.15, gapSlack: 0.08 };
+const mapCache = new WeakMap(); // přepis → stav mapy (kusy s verdikty)
+const pcmIds = new WeakMap(); let pcmSeq = 0;
+const pcmId = (a) => { let i = pcmIds.get(a); if (i === undefined) pcmIds.set(a, i = ++pcmSeq); return i; }; // testy: jiný zvuk = jiná mapa
+const dbOf = (v, ref) => 20 * Math.log10((v + 1e-9) / ref);
+
+/** Seřazené úrovně 30ms oken po 10 ms (stejně jako speechLevel). */
+function levelsOf(x) {
+  const v = [];
+  for (let i = 0; i + 320 <= x.length; i += 160) { let e = 0; for (let k = i; k < i + 320; k++) e += x[k] * x[k]; v.push(Math.sqrt(e / 320)); }
+  v.sort((p, q) => p - q);
+  return v;
+}
+/** Úroveň řeči (horní kvartil) a „dno“ (10. percentil) v [a, b] už dekódovaného zvuku, nebo null (málo dat). */
+function localLevel(x, x0, a, b) {
+  const i0 = Math.max(0, Math.round((a - x0) * 16000)), i1 = Math.min(x.length, Math.round((b - x0) * 16000));
+  const v = levelsOf(x.subarray(i0, Math.max(i0, i1)));
+  if (v.length < 20) return null;
+  return { lvl: v[Math.floor(v.length * 0.75)], low: v[Math.floor(v.length * 0.1)] };
+}
+/** Dá se tu měřit? Ticho (digitální nula) nebo stálý hluk/hudba bez propadů (kontrast < 6 dB) pauzu neukážou. */
+const measurable = (L) => !!L && L.lvl >= CM.minLevel && L.lvl >= L.low * CM.contrast;
+/** Čistý bod střihu: hluboký propad v t (30ms okno ≥ 30 dB pod řečí), nebo 60ms okno kolem t (= nejkratší uznaná pauza)
+ *  a 30ms okna v t ± 15 ms jsou ≥ 15 dB pod řečí. Mimo data (okraj souboru) = ticho. */
+function quietAt(x, x0, t, thr) {
+  if (deepAt(x, x0, t, thr)) return true;
+  const w = rmsWin(x, x0, t, PAUSE_W);
+  if (w !== null && w > thr) return false;
+  for (const d of [-0.015, 0, 0.015]) { const v = rmsWin(x, x0, t + d, 0.03); if (v !== null && v > thr) return false; }
+  return w !== null || rmsWin(x, x0, t - 0.03, 0.03) !== null || rmsWin(x, x0, t + 0.03, 0.03) !== null;
+}
+/** Délka souvislého ticha (20ms okna po 5 ms ≤ thr) obsahujícího t, v s; 0 = v t je řeč. Okraj dat ticho ukončí. */
+function silenceAt(x, x0, t, thr) {
+  const q = (u) => { const v = rmsWin(x, x0, u, 0.02); return v !== null && v <= thr; };
+  if (!q(t)) return 0;
+  let a = t, b = t;
+  while (a > t - 1.5 && q(a - 0.005)) a -= 0.005;
+  while (b < t + 1.5 && q(b + 0.005)) b += 0.005;
+  return b - a + 0.02;
+}
+/** Čistý bod střihu = quietAt (viz výš) A ticho kolem bodu trvá aspoň minSil s (výchozí surePause 150 ms; hluboký propad sám
+ *  nestačí – závěr souhlásky uvnitř slova je taky hluboký propad). minSil ≤ 0,06 = jen quietAt (přesné časy slov, sedí na mezeru). */
+function cleanAt(x, x0, t, thr, minSil = CM.surePause) {
+  if (!quietAt(x, x0, t, thr)) return false;
+  return minSil <= PAUSE_W + 1e-9 || silenceAt(x, x0, t, thr) >= minSil - 1e-9;
+}
+/** Zaokrouhlení na hranici snímku jako api.buildSequence: dir −1 = In (dolů), +1 = Out (nahoru). Bez fps beze změny. */
+function snapFrame(u, fps, dir) {
+  if (!fps) return u;
+  const fd = 1 / fps;
+  return dir < 0 ? Math.max(0, Math.floor(u / fd + 1e-6) * fd) : Math.ceil(u / fd - 1e-6) * fd;
+}
+/** Mezera k | k+1 v čase přepisu [g0, g1] (k = −1 před prvním slovem, k = n−1 za posledním; ±0,3 s zvuku okolo). */
+function gapOf(W, k, dur) {
+  const n = W.length;
+  const g0 = k < 0 ? Math.max(0, W[0].s - 0.3) : W[k].e;
+  const g1 = k >= n - 1 ? Math.min(dur, W[n - 1].e + 0.3) : W[k + 1].s;
+  return [g0, Math.max(g0, g1)];
+}
+/** Mezera, kterou pauza [q0, q1] ve zvuku odděluje (pauseBoundary na výřezu slov; za polovinou posledního slova = konec přepisu). */
+function assignK(W, sub, lo, q0, q1, u) {
+  const n = W.length, last = W[n - 1];
+  if (q0 > last.s + (last.e - last.s) * 0.5) return n - 1;
+  const kk = pauseBoundary(sub, q0, q1, u, true);
+  if (kk === null) return null;
+  return kk === -1 && lo > 0 ? lo - 1 : kk + lo;
+}
+/** Krátký záblesk řeči hned za střihem f (s = +1 začátek klipu: dopředu, −1 konec klipu: dozadu): nejdřív ticho, pak řeč kratší
+ *  než 80 ms (20ms okna nad prahem) a za ní ≥ 60 ms ticha = zbytek cizího slova / mlasknutí, který by v klipu zůstal. */
+function burstNear(x, x0, f, s, thr) {
+  let u = f;
+  for (; Math.abs(u - f) < 1.0; u += s * 0.01) { const v = rmsWin(x, x0, u, 0.02); if (v === null) return false; if (v > thr) break; }
+  if (Math.abs(u - f) >= 1.0) return false;
+  let run = 0, w = u;
+  for (; run < 0.3; w += s * 0.01, run += 0.01) { const v = rmsWin(x, x0, w, 0.02); if (v === null || v <= thr) break; }
+  if (run >= CM.frag) return false;
+  for (let q = 0; q < 0.06; q += 0.01, w += s * 0.01) { const v = rmsWin(x, x0, w, 0.02); if (v === null || v > thr) return false; }
+  return true;
+}
+/** Body střihu z jedné pauzy P: { endT, startT, burst } (null = nejde čistě, undefined = strana se nepoužívá; burst = aspoň jeden
+ *  čistý bod zamítl záblesk řeči). Nejdřív „ostré“ body (tightenOut/In) a okolí (do ±0,6 s), nakonec střed pauzy; každý
+ *  kandidát se zaokrouhlí na snímek, změří (cleanAt) a zkontroluje na záblesk (burstNear). */
+function pointsFor(x, x0, thr, P, needEnd, needStart, fps, minSil = CM.surePause) {
+  const mid = (P.q0 + P.q1) / 2, half = (P.q1 - P.q0) / 2 + 0.03;
+  let burst = false, short = false;
+  const pick = (want, dir) => {
+    const cand = [want];
+    for (let d = 0.005; d <= 0.6; d += 0.005) cand.push(want - d, want + d);
+    cand.push(mid);
+    for (const u of cand) {
+      const f = snapFrame(u, fps, dir);
+      if (Math.abs(f - mid) > half + 0.01 + (fps ? 1 / fps : 0)) continue; // bod patří téhle pauze
+      if (!quietAt(x, x0, f, thr)) continue;
+      if (minSil > PAUSE_W + 1e-9 && silenceAt(x, x0, f, thr) < minSil - 1e-9) { short = true; continue; }
+      if (burstNear(x, x0, f, -dir, thr)) { burst = true; continue; }
+      return f;
+    }
+    return null;
+  };
+  return {
+    endT: needEnd ? pick(tightenOut(x, x0, P.q0, thr), 1) : undefined,
+    startT: needStart ? pick(tightenIn(x, x0, P.q1, thr), -1) : undefined,
+    get burst() { return burst; },
+    get short() { return short; },
+  };
+}
+/** Verdikt mezery k v dekódovaném zvuku x (od x0). */
+function analyzeBoundary(W, k, x, x0, dur, fps, approx) {
+  const n = W.length, [g0, g1] = gapOf(W, k, dur), c = (g0 + g1) / 2;
+  const B = { k, c, ok: false, why: 'no-pause', endT: null, startT: null, q0: null, q1: null, dur: 0, silMs: 0 };
+  const L = localLevel(x, x0, c - CM.ctx, c + CM.ctx);
+  if (!measurable(L)) { B.why = 'no-level'; return B; }
+  const thr = L.lvl * Math.pow(10, -15 / 20);
+  let lo = Math.max(0, k), hi = Math.min(n - 1, k + 1);
+  while (lo > 0 && W[lo - 1].e > c - 2.5) lo--;
+  while (hi < n - 1 && W[hi + 1].s < c + 2.5) hi++;
+  const sub = W.slice(lo, hi + 1);
+  const all = pausesIn(x, x0, Math.max(x0 + 0.04, c - CM.reach), Math.min(x0 + x.length / 16000 - 0.04, c + CM.reach + 0.3), thr);
+  const cands = [];
+  all.forEach((p) => {
+    if (assignK(W, sub, lo, p.q0, p.q1, (p.q0 + p.q1) / 2) === k) cands.push({ p, dur: p.q1 - p.q0 + 0.03 });
+  });
+  cands.sort((a, b) => b.dur - a.dur);
+  const needEnd = k >= 0, needStart = k < n - 1;
+  for (const cd of cands) {
+    B.q0 = cd.p.q0; B.q1 = cd.p.q1; B.dur = cd.dur;
+    // jak dlouhé ticho se vyžaduje: přesné časy slov + pauza sedí na mezeru přepisu (±gapSlack) → stačí 60 ms, jinak surePause
+    const onGap = !approx && cd.p.q1 + 0.03 >= g0 - CM.gapSlack && cd.p.q0 - 0.03 <= g1 + CM.gapSlack;
+    const minSil = onGap ? PAUSE_W : CM.surePause;
+    const sil = silenceAt(x, x0, (cd.p.q0 + cd.p.q1) / 2, thr);
+    B.silMs = Math.max(B.silMs, Math.round(sil * 1000));
+    const r = pointsFor(x, x0, thr, cd.p, needEnd, needStart, fps, minSil);
+    if ((needEnd && r.endT === null) || (needStart && r.startT === null)) { B.why = r.burst ? 'fragment' : r.short ? 'short' : 'frame'; continue; }
+    B.ok = true; B.why = ''; B.endT = r.endT === undefined ? null : r.endT; B.startT = r.startT === undefined ? null : r.startT;
+    return B;
+  }
+  return B;
+}
+/**
+ * Mapa střihů přepisu t nad zvukem file. Verdikty se počítají líně po kusech a drží se v paměti u přepisu.
+ *   map.boundary(k) → Promise<{ k, ok, why, endT, startT, q0, q1, dur }>   k = −1 … n−1, mezera mezi slovem k a k+1
+ *     ok      čistá pro OBĚ strany, nebo pro žádnou; why = '' | 'no-pause' | 'short' (pauza kratší než surePause, silMs = její délka) | 'fragment' | 'frame' | 'no-level'
+ *     endT    kam končí klip končící slovem k (změřený čistý bod ve zdrojovém čase, po zaokrouhlení na snímek při fps)
+ *     startT  kde začíná klip začínající slovem k+1
+ * fps = snímková frekvence sekvence (body se zaokrouhlí jako v api.buildSequence), 0 = bez zaokrouhlení.
+ */
+function cutMap(file, t, fps = 0) {
+  const W = t.words, n = W.length;
+  if (!n) throw new Error('empty transcript');
+  const dur = t.duration || W[n - 1].e + 1;
+  const approx = W.some((w) => w.approx); // webový Whisper: časy slov jen přibližně
+  let per = mapCache.get(t);
+  if (!per) mapCache.set(t, per = new Map());
+  let st = per.get(fps);
+  const fk = fileKey(file); // desktop dává nový objekt souboru při každém dotazu
+  if (!st || st.fk !== fk) {
+    st = { fk, chunks: new Map(), ks: null };
+    per.set(fps, st);
+  }
+  const chunkOf = (c) => Math.max(0, Math.floor(c / CM.chunk));
+  if (!st.ks) { // mezery po kusech
+    st.ks = new Map();
+    for (let k = -1; k < n; k++) { const [g0, g1] = gapOf(W, k, dur); const ci = chunkOf((g0 + g1) / 2); if (!st.ks.has(ci)) st.ks.set(ci, []); st.ks.get(ci).push(k); }
+  }
+  const load = (ci) => {
+    let p = st.chunks.get(ci);
+    if (p) return p;
+    p = (async () => {
+      const ks = st.ks.get(ci) || [];
+      const x0 = Math.max(0, ci * CM.chunk - CM.margin), x = await audio16k(file, x0, Math.min(dur + 0.5, (ci + 1) * CM.chunk + CM.margin));
+      const res = new Map();
+      for (const k of ks) res.set(k, analyzeBoundary(W, k, x, x0, dur, fps, approx));
+      return res;
+    })();
+    p.catch(() => { if (st.chunks.get(ci) === p) st.chunks.delete(ci); }); // nepovedený kus se zkusí znovu
+    st.chunks.set(ci, p);
+    return p;
+  };
+  return {
+    fps,
+    async boundary(k) {
+      k = Math.max(-1, Math.min(n - 1, k));
+      const [g0, g1] = gapOf(W, k, dur);
+      return (await load(chunkOf((g0 + g1) / 2))).get(k);
+    },
+  };
+}
+/**
+ * Jisté pauzy média pro časovou osu: ticho ≥ surePause (150 ms; souvislá 20ms okna po 5 ms ≥ 15 dB pod řečí) v úseku zdroje [a, b].
+ * → Promise<[{ s, e }]> (zdrojový čas, seřazené, překrývají [a, b]). Počítá se líně po 30s kusech (zvuk kusu + 7 s okraj se po
+ * výpočtu zahodí, zůstanou jen rozsahy) a drží v paměti; práh řeči se bere po 6s blocích z okolí ±3 s. Místa bez měřitelné řeči
+ * (ticho, hudba, hluk) pauzy nemají. Kus vlastní pauzy, jejichž střed v něm leží.
+ */
+const spCache = new Map(); // klíč souboru → Map(kus → Promise<rozsahy>)
+const SP_CHUNK = 30, SP_BLOCK = 6;
+const fileKey = (file) => file && [file.name, file.size, file.lastModified, file.path, file.pcm16k ? pcmId(file.pcm16k) : ''].join('|');
+async function surePauses(file, a, b) {
+  const fk = fileKey(file);
+  let per = spCache.get(fk);
+  if (!per) spCache.set(fk, per = new Map());
+  const out = [];
+  for (let ci = Math.max(0, Math.floor(a / SP_CHUNK)); ci <= Math.floor((b - 1e-9) / SP_CHUNK); ci++) {
+    let p = per.get(ci);
+    if (!p) {
+      p = spChunk(file, ci);
+      p.catch(() => { if (per.get(ci) === p) per.delete(ci); });
+      per.set(ci, p);
+    }
+    for (const r of await p) if (r.e > a && r.s < b) out.push(r);
+  }
+  return out.sort((p, q) => p.s - q.s);
+}
+async function spChunk(file, ci) {
+  const c0 = ci * SP_CHUNK, c1 = c0 + SP_CHUNK, x0 = Math.max(0, c0 - 7), x = await audio16k(file, x0, c1 + 7);
+  const scan0 = Math.max(x0 + 0.05, c0 - 0.6), scan1 = Math.min(x0 + x.length / 16000 - 0.05, c1 + 0.6);
+  const thrs = new Map();
+  const thrAt = (u) => {
+    const bi = Math.floor(u / SP_BLOCK);
+    if (!thrs.has(bi)) { const L = localLevel(x, x0, bi * SP_BLOCK + SP_BLOCK / 2 - CM.ctx, bi * SP_BLOCK + SP_BLOCK / 2 + CM.ctx); thrs.set(bi, measurable(L) ? L.lvl * Math.pow(10, -15 / 20) : -1); }
+    return thrs.get(bi);
+  };
+  const out = [];
+  let r0 = null, last = null;
+  const flush = () => {
+    if (r0 !== null) {
+      const len = last - r0 + 0.02, mid = (r0 + last) / 2;
+      if (len >= CM.surePause - 1e-9 && mid >= c0 && mid < c1) out.push({ s: r0 - 0.01, e: last + 0.01 });
+    }
+    r0 = null;
+  };
+  for (let u = scan0; u <= scan1; u += 0.005) {
+    const thr = thrAt(u), v = thr < 0 ? null : rmsWin(x, x0, u, 0.02);
+    if (v !== null && v <= thr) { if (r0 === null) r0 = u; last = u; } else flush();
+  }
+  flush();
+  return out;
+}
+/**
+ * Nejbližší čistá hranice k požadované. side 'in' = klip začíná slovem idx (hranice idx−1), 'out' = klip končí slovem idx
+ * (hranice idx). Hledá se posun o d slov (−/+) s časovým odstupem ≤ o.maxSecs. Vrací nejmenší změnu; při shodě přednost
+ * slovům téže věty a téhož mluvčího před cizími (o.sentOf(slovoIdx) → ID věty).
+ *   o = { maxWords = 3, maxSecs = 1.2, lo, hi (povolený rozsah slov), allow(j), dir (−1 | +1 | 0 = obě), sentOf }
+ *   → { j (nové slovo kraje), d, dt, B, changed: [indexy přidaných/ubraných slov], added: bool, foreign: bool } | null
+ */
+async function nearestClean(map, W, side, idx, o = {}) {
+  const maxW = o.maxWords == null ? 3 : o.maxWords, maxS = o.maxSecs == null ? 1.2 : o.maxSecs;
+  const lo = o.lo == null ? 0 : o.lo, hi = o.hi == null ? W.length - 1 : o.hi;
+  const best = [];
+  for (let d = -maxW; d <= maxW; d++) {
+    if (o.dir && Math.sign(d) !== o.dir && d !== 0) continue;
+    const j = idx + d;
+    if (j < lo || j > hi || (o.allow && !o.allow(j))) continue;
+    const dt = side === 'in' ? Math.abs(W[j].s - W[idx].s) : Math.abs(W[j].e - W[idx].e);
+    if (dt > maxS) continue;
+    const B = await map.boundary(side === 'in' ? j - 1 : j);
+    if (!B || !B.ok) continue;
+    const changed = [];
+    if (side === 'in') { for (let q = Math.min(j, idx); q < Math.max(j, idx); q++) changed.push(q); }
+    else { for (let q = Math.min(j, idx) + 1; q <= Math.max(j, idx); q++) changed.push(q); }
+    const sid = o.sentOf ? o.sentOf(idx) : null;
+    const foreign = changed.some((q) => (o.sentOf && o.sentOf(q) !== sid) || (W[q].spk && W[idx].spk && W[q].spk !== W[idx].spk));
+    best.push({ j, d, dt, B, changed, added: side === 'in' ? j < idx : j > idx, foreign });
+  }
+  best.sort((p, q) => (Math.abs(p.d) - Math.abs(q.d)) || (p.foreign - q.foreign) || (p.dt - q.dt));
+  return best[0] || null;
+}
+/** Změří bod střihu t0 ve zdroji: { t, db (30ms okno vůči řeči), clean (v tichu ≥ surePause = 150 ms, ≥ 15 dB pod řečí), measurable,
+ *  silence/silMs (délka ticha kolem bodu), state }.
+ *  Nelze-li měřit (ticho, stálý hluk, hudba), je clean null. Sdílí ověření hotové sekvence (sequenceCuts). */
+async function cutCheck(file, t0) {
+  const x0 = Math.max(0, t0 - CM.margin), x = await audio16k(file, x0, t0 + CM.margin);
+  const L = localLevel(x, x0, t0 - CM.ctx, t0 + CM.ctx);
+  const here = rmsWin(x, x0, t0, 0.03);
+  const ok = measurable(L);
+  const thr = ok ? L.lvl * Math.pow(10, -15 / 20) : 0;
+  const sil = ok ? silenceAt(x, x0, t0, thr) : 0;
+  const clean = ok ? cleanAt(x, x0, t0, thr) : null;
+  // state: 'clean' | 'speech' (v bodě je řeč) | 'short' (ticho je kratší než surePause – nejde poznat od souhlásky uvnitř slova) | null
+  const state = !ok ? null : clean ? 'clean' : quietAt(x, x0, t0, thr) ? 'short' : 'speech';
+  return { t: t0, db: L && here !== null && L.lvl > 0 ? dbOf(here, L.lvl) : null, clean, measurable: ok, silence: sil, silMs: Math.round(sil * 1000), state };
+}
+/** Bod střihu z ručního času (build_sequence): je-li čistý (po zaokrouhlení na snímek), zůstane; jinak nejbližší čistý bod
+ *  v pauze do ±radius s. → { status: 'clean' | 'moved' | 'unclean' | 'unmeasured', t, state ('speech' | 'short'), silMs (jen u unclean) }. dir −1 = In, +1 = Out. */
+async function snapRawCut(file, t0, radius = 0.3, fps = 0, dir = -1) {
+  const x0 = Math.max(0, t0 - radius - CM.margin), x = await audio16k(file, x0, t0 + radius + CM.margin);
+  const L = localLevel(x, x0, t0 - CM.ctx, t0 + CM.ctx);
+  if (!measurable(L)) return { status: 'unmeasured', t: t0 };
+  const thr = L.lvl * Math.pow(10, -15 / 20);
+  if (cleanAt(x, x0, snapFrame(t0, fps, dir), thr)) return { status: 'clean', t: t0 };
+  const f0 = snapFrame(t0, fps, dir), state = quietAt(x, x0, f0, thr) ? 'short' : 'speech', silMs = Math.round(silenceAt(x, x0, f0, thr) * 1000);
+  const slack = fps ? 1 / fps : 0;
+  let best = null;
+  for (const p of pausesIn(x, x0, t0 - radius - 0.1, t0 + radius + 0.1, thr)) {
+    for (let u = p.q0; u <= p.q1 + 1e-9; u += 0.005) {
+      const f = snapFrame(u, fps, dir), d = Math.abs(f - t0);
+      if (d > radius + slack || (best && d >= best.d) || !cleanAt(x, x0, f, thr)) continue;
+      best = { t: f, d };
+    }
+  }
+  return best ? { status: 'moved', t: best.t } : { status: 'unclean', t: t0, state, silMs };
+}
+/** Nejbližší čistý bod střihu ve zdroji k času t0 do ±radius s (ve zdroji), nebo null. → { t, d (vzdálenost, s), moved }.
+ *  Pro značky střihů na časové ose. */
+async function nearestCleanCut(file, t0, radius = 0.5, fps = 0, dir = -1) {
+  const r = await snapRawCut(file, t0, radius, fps, dir);
+  return r.status === 'clean' || r.status === 'moved' ? { t: r.t, d: Math.abs(r.t - t0), moved: r.status === 'moved' } : null;
+}
+/**
+ * Zvukové střihy sekvence s (stopa A1, hranice navazujících klipů téhož zdroje se nepočítají): pro každý změřená úroveň.
+ *   → [{ seqTime, side: 'in' | 'out', mediaId, srcTime, db, clean, measurable, state, silMs }]   (clean null = nelze měřit;
+ *      state 'clean' | 'speech' = střih v řeči | 'short' = ticho kratší než 150 ms, silMs = jeho délka)
+ * D = { mediaById(id), fileOf(media), clipEnd(clip) }.
+ */
+async function sequenceCuts(s, D) {
+  const eps = 1.5 / (s.fps || 25);
+  const a1 = (s.tracks.audio[0] ? s.tracks.audio[0].clips : []).filter((c) => !c.disabled).slice().sort((x, y) => x.start - y.start);
+  const run = [];
+  a1.forEach((c, i) => { const pv = a1[i - 1]; if (!pv || pv.mediaId !== c.mediaId || Math.abs(pv.out - c.in) > eps) run.push(i); });
+  const out = [];
+  const one = async (c, side) => {
+    const m = D.mediaById(c.mediaId);
+    if (!m || !m.hasAudio) return;
+    const srcTime = side === 'in' ? c.in : c.out;
+    let r = null;
+    try { r = await cutCheck(D.fileOf(m), srcTime); } catch (e) { /* bez zvuku */ }
+    out.push({ seqTime: side === 'in' ? c.start : D.clipEnd(c), side, mediaId: c.mediaId, srcTime, db: r ? r.db : null, clean: r ? r.clean : null, measurable: !!(r && r.measurable), state: r ? r.state : null, silMs: r ? r.silMs : null });
+  };
+  for (let n = 0; n < run.length; n++) {
+    await one(a1[run[n]], 'in');
+    await one(n + 1 < run.length ? a1[run[n + 1] - 1] : a1[a1.length - 1], 'out');
+  }
+  return out;
+}
+
+/** Slovo → ID věty přepisu (pro přednost slov téže věty při posunu kraje). */
+function sentLookup(t) {
+  const S = t.sentences || [];
+  return (w) => { for (const s of S) if (w >= s.w0 && w <= s.w1) return s.id; return null; };
+}
+/**
+ * Hranice střihu pro slova [a, b] podle mapy střihů (cutMap): začátek = mezera a−1 | a, konec = mezera b | b+1. Obě strany téže
+ * mezery mají vždy stejný verdikt (konec věty i. a začátek věty i+1). Body ok = změřené (cleanAt); nečistá hranice nese jen
+ * odhad (dřívější edgeIn/edgeOut) a inOk/outOk false. inAlt/outAlt = nejbližší čistá hranice do 3 slov a 1,2 s
+ * ({ word, t, d, dt }), nebo null. fps (volitelně) = snímková frekvence sekvence – body se zaokrouhlí jako v buildSequence.
+ * Časy vět z Whisperu v prohlížeči jsou jen přibližné (±0,2 s), proto o pauze rozhoduje zvuk, ne přepis (approx).
+ */
+async function cutBounds(file, t, a, b, fps = 0) {
   const W = t.words, first = W[a], last = W[b];
-  let tin = Math.max(0, first.s), tout = Math.min(t.duration, last.e);
-  let inOk = true, outOk = true; // false = podle zvuku tam není pauza (souvislá řeč) – hranice může useknout slovo
+  const dur = t.duration || Infinity;
+  let tin = Math.max(0, first.s), tout = Math.min(dur, last.e);
+  let inOk = true, outOk = true, inAlt = null, outAlt = null;
   try {
-    const i = await edgeIn(file, t, a), o = await edgeOut(file, t, b);
-    tin = i.t; inOk = i.ok; tout = o.t; outOk = o.ok;
+    const map = cutMap(file, t, fps);
+    const bi = await map.boundary(a - 1), bo = await map.boundary(b);
+    inOk = bi.ok; outOk = bo.ok;
+    if (bi.ok) tin = bi.startT; else { try { tin = (await edgeIn(file, t, a)).t; } catch (e) { /* odhad z přepisu */ } }
+    if (bo.ok) tout = bo.endT; else { try { tout = (await edgeOut(file, t, b)).t; } catch (e) { /* odhad z přepisu */ } }
+    if (!inOk || !outOk) {
+      const sentOf = sentLookup(t);
+      const alt = async (side, idx, lo, hi) => {
+        const r = await nearestClean(map, W, side, idx, { lo, hi, sentOf });
+        return r ? { word: r.j, t: side === 'in' ? r.B.startT : r.B.endT, d: r.d, dt: r.dt } : null;
+      };
+      if (!inOk) inAlt = await alt('in', a, 0, b);
+      if (!outOk) outAlt = await alt('out', b, a, W.length - 1);
+    }
   } catch (e) { /* bez zvuku: odhad z přepisu */ }
-  if (tout <= tin + 0.2) { tin = Math.max(0, first.s); tout = Math.min(t.duration, last.e); }
-  // poslední kontrola podle zvuku: hranice, na které je přímo hlasitost řeči (≥ −9 dB vůči horní kvartile okolí), je uprostřed
-  // slova, ať si pauzu myslí cokoli časy přepisu (Whisper v prohlížeči časuje fráze o 0,1–0,6 s vedle; test na ČT24 Interview:
-  // 27 ze 137 konců vět „ok“ ležel v řeči) – hlásit, ať AI větu vymění
-  try {
-    if (inOk && await midSpeech(file, tin)) {
-      const q = await snapPause(file, t, tin, -1);
-      if (q !== null) tin = q; else inOk = false;
-    }
-    if (outOk && await midSpeech(file, tout)) {
-      const q = await snapPause(file, t, tout, 1);
-      if (q !== null) tout = q; else outOk = false;
-    }
-  } catch (e) { /* bez zvuku */ }
-  return { in: tin, out: tout, approx: true, inOk, outOk };
+  if (tout <= tin + 0.2) { tin = Math.max(0, first.s); tout = Math.min(dur, last.e); if (inOk || outOk) { inOk = false; outOk = false; } }
+  return { in: tin, out: tout, approx: true, inOk, outOk, inAlt, outAlt };
 }
 /** Hranice v řeči → nejbližší skutečná pauza (≥ 60 ms, 15 dB pod řečí) do ±0,4 s, ale jen když mezi ní a původním bodem
  *  podle přepisu neleží žádné celé slovo (střih slovo nepřidá ani neubere) – hranice se posune na čistou mezeru místo
@@ -718,12 +1072,8 @@ function findHoles(words, x, x0, thr, from, to, minLen = 3) {
 }
 /** Úroveň řeči (RMS horního kvartilu 20ms oken) v úseku – nejvýš prvních 8 s. */
 async function speechLevel(file, a, b) {
-  const x = await audio16k(file, a, Math.min(b, a + 8));
-  const v = [];
-  for (let i = 0; i + 320 <= x.length; i += 160) { let e = 0; for (let k = i; k < i + 320; k++) e += x[k] * x[k]; v.push(Math.sqrt(e / 320)); }
-  if (!v.length) return 0;
-  v.sort((p, q) => p - q);
-  return v[Math.floor(v.length * 0.75)];
+  const v = levelsOf(await audio16k(file, a, Math.min(b, a + 8)));
+  return v.length ? v[Math.floor(v.length * 0.75)] : 0;
 }
 /** RMS okna délky w (s) se středem v t, nebo null mimo data. */
 function rmsWin(x, x0, t, w) {
@@ -1099,4 +1449,4 @@ function edgeWord(W, x, x0, thr, u, isIn) {
   return -1;
 }
 
-module.exports = { pauseAfter, setDesktop, prefetch, prefetchState, onPrefetch, modelStored, transcribeRange, hallucinated, dropHallucinations, edgeIn, edgeOut, clipCaptionWords, findHoles, levelOf, dropEdgeFragments, matchSpan, applyFixes, clipWords, pauseNear, tightenIn, tightenOut, speechAlign, speechLevel, rmsWin, partialForMedia, savedPartial, stop, isStopped, contentId, transcribe, cutBounds, speechDb, forMedia, loadForMedia, textOf, sentences, MODELS, LANGS, audio16k, device };
+module.exports = { pauseAfter, setDesktop, prefetch, prefetchState, onPrefetch, modelStored, transcribeRange, hallucinated, dropHallucinations, edgeIn, edgeOut, clipCaptionWords, findHoles, levelOf, dropEdgeFragments, matchSpan, applyFixes, clipWords, pauseNear, tightenIn, tightenOut, speechAlign, speechLevel, rmsWin, partialForMedia, savedPartial, stop, isStopped, contentId, transcribe, cutBounds, cutMap, surePauses, nearestClean, cutCheck, snapRawCut, nearestCleanCut, sequenceCuts, speechDb, forMedia, loadForMedia, textOf, sentences, MODELS, LANGS, audio16k, device };

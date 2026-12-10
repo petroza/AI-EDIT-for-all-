@@ -264,6 +264,10 @@ ol.guide li span { color: #c9c9d2; }
 .tl-marquee { position: absolute; border: 1px dashed #ddd; background: rgba(255,255,255,.07); display: none; z-index: 8; pointer-events: none; }
 .tl-empty { position: absolute; inset: 30px 0 0 0; display: none; align-items: center; justify-content: center; color: #666; font-size: 13px; pointer-events: none; }
 .tl-empty.show { display: flex; }
+/* nečistý střih (uprostřed řeči / pauza < 150 ms): červený štítek na hraně zvukového klipu */
+.lane .cutbad { position: absolute; top: 0; width: 0; height: 0; pointer-events: auto; z-index: 6; cursor: help; border-top: 11px solid #e5484d; }
+.lane .cutbad.in { border-right: 9px solid transparent; }
+.lane .cutbad.out { border-left: 9px solid transparent; margin-left: -9px; }
 .lane .marker { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(76, 214, 120, .5); pointer-events: none; }
 .lane.captions { background: #252232; }
 .cap { position: absolute; top: 3px; bottom: 3px; background: #6b5aa8; border-radius: 3px; color: #fff; font-size: 10px; padding: 1px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 1px solid rgba(0,0,0,.5); }

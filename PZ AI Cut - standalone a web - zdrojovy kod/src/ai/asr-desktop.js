@@ -209,7 +209,13 @@ function install({ app, aiRoot, ffmpeg, LL }) {
     fixSpan(m, s0, e0, oldText) { const t = m && withFixes(m, T.forMedia(m)); return t ? T.matchSpan(t.words, s0, e0, oldText) : null; },
     fixesKey: (m) => { const p = app.project; return m && p.asrFixes && p.asrFixes[m.id] ? JSON.stringify(p.asrFixes[m.id]).length + ':' + p.asrFixes[m.id].length : ''; },
     on(f) { L.add(f); return () => L.delete(f); },
-    cutBounds: (m, t, a, b) => T.cutBounds(fileOf(m.path), t, a, b),
+    cutBounds: (m, t, a, b) => T.cutBounds(fileOf(m.path), t, a, b, m.fps || 0),
+    // Čisté střihy – podpisy viz web/ai/bridge.js (sequenceCuts, nearestCleanCut, cutMap)
+    sequenceCuts: (s) => T.sequenceCuts(s, { mediaById: (id) => app.project.mediaById(id), fileOf: (m) => fileOf(m.path), clipEnd: require('../core/model').clipEnd }),
+    nearestCleanCut: (m, tSrc, radius = 0.5, o = {}) => T.nearestCleanCut(fileOf(m.path), tSrc, radius, o.fps || 0, o.dir || -1),
+    cutMap: (m, t, fps = 0) => T.cutMap(fileOf(m.path), t, fps),
+    surePauses: (m, a, b) => T.surePauses(fileOf(m.path), a, b),
+    cutCheck: (m, t) => T.cutCheck(fileOf(m.path), t),
     pauseAfter: (m, t0) => T.pauseAfter(fileOf(m.path), t0),
     /** Slova sekvence v čase timeline – jen to, co v sestřihu zazní (kraje podle zvuku klipu). pending = média bez přepisu. */
     async seqWords(s) {

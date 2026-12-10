@@ -559,6 +559,234 @@ function seqWith(...ranges) {
     if (bgTop >= 0) assert.ok(bgTop > 20, 'rozmazané pozadí nad celým záběrem: jas ' + bgTop);
     if (process.env.PZ_KEEP) console.log('   výstup:', res.output); else fs.rmSync(d, { recursive: true, force: true });
   });
+  /* ---- Čisté střihy: mapa střihů, brána a ověření na SYNTETICKÉM zvuku se známou pravdou (bez ffmpeg a médií) ---- */
+  {
+    const CT = require('../web/ai/transcripts');
+    const CC = require('../web/ai/cleancut');
+    const SR = 16000;
+    // „slova“ = šumové záblesky s hladkou obálkou, mezi nimi ticho (šum 0,0003); gap = ticho za slovem v s (0 = bez mezery)
+    function synth(spec, lead = 0.5, tail = 1.0) {
+      let seed = 12345;
+      const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * 2 - 1;
+      let total = lead + tail; for (const s of spec) total += s.d + (s.gap || 0);
+      const pcm = new Float32Array(Math.round(total * SR));
+      for (let i = 0; i < pcm.length; i++) pcm[i] = rnd() * 0.0003;
+      const words = [], quiet = [];
+      let at = lead;
+      for (const s of spec) {
+        const n0 = Math.round(at * SR), n = Math.round(s.d * SR), ramp = Math.round(0.004 * SR);
+        for (let i = 0; i < n; i++) pcm[n0 + i] += rnd() * 0.3 * Math.min(1, i / ramp, (n - i) / ramp);
+        words.push({ w: s.w || 'slovo', s: at, e: at + s.d });
+        at += s.d;
+        if (s.gap) quiet.push([at, at + s.gap]);
+        at += s.gap || 0;
+      }
+      return { pcm, words, quiet, duration: pcm.length / SR };
+    }
+    const inQuiet = (q, u) => q.some(([a, b]) => u >= a - 1e-6 && u <= b + 1e-6) || u < 0.5 || false;
+    const mk = (S) => { const t = { words: S.words, duration: S.duration }; t.sentences = CT.sentences(S.words); return { t, file: { pcm16k: S.pcm, name: 'syn' } }; };
+    // pravda: mezery 0,40 / 0,15 / 0 (souvislá řeč) / 0,05 (hluboký propad, ale kratší než pauza 60 ms) / 0,30 / 0,02 (příliš krátká) / 0,40 / 0 / 0,50
+    const GAPS = [0.4, 0.15, 0, 0.05, 0.3, 0.02, 0.4, 0, 0.5];
+    const spec = GAPS.map((g, i) => ({ w: 'w' + i + (i === 0 || i === 4 || i === 8 ? '.' : ''), d: 0.5 + (i % 2) * 0.1, gap: g })).concat([{ w: 'konec.', d: 0.4, gap: 0 }]);
+    const S1 = synth(spec);
+
+    await t('cutMap: mezera bez ticha nebo s tichem 20 ms je nečistá, mezery ≥ 50 ms (hluboký propad) a 0,15 s čisté', async () => {
+      const { t: tr, file } = mk(S1);
+      const map = CT.cutMap(file, tr, 0);
+      const truth = { 0: true, 1: true, 2: false, 3: true, 4: true, 5: false, 6: true, 7: false, 8: true };
+      for (const [k, want] of Object.entries(truth)) {
+        const B = await map.boundary(Number(k));
+        assert.strictEqual(B.ok, want, `mezera ${k}: ok=${B.ok} (${B.why}), čekáno ${want}`);
+      }
+    });
+    await t('cutMap: každý bod označený ok leží v tichu a je ≥ 15 dB pod řečí (nezávislé měření)', async () => {
+      const { t: tr, file } = mk(S1);
+      for (const fps of [0, 25]) {
+        const map = CT.cutMap(file, tr, fps);
+        let nOk = 0;
+        for (let k = -1; k < tr.words.length; k++) {
+          const B = await map.boundary(k);
+          if (!B.ok) continue;
+          nOk++;
+          for (const u of [B.endT, B.startT]) {
+            if (u === null) continue;
+            let e = 0, n = 0;
+            for (let i = Math.round((u - 0.015) * SR); i < Math.round((u + 0.015) * SR); i++) { if (i < 0 || i >= S1.pcm.length) continue; e += S1.pcm[i] * S1.pcm[i]; n++; }
+            const db = 20 * Math.log10(Math.sqrt(e / n) / 0.1); // řeč ~0,17 RMS → práh −15 dB ≈ 0,03
+            assert.ok(db < -15, `mezera ${k} bod ${u.toFixed(3)} s: ${db.toFixed(1)} dB`);
+          }
+        }
+        assert.ok(nOk >= 4, 'aspoň čtyři čisté mezery (fps ' + fps + '), je ' + nOk);
+      }
+    });
+    await t('cutMap: bod konce a začátku téže mezery patří téže pauze; s fps leží na hranici snímku', async () => {
+      const { t: tr, file } = mk(S1);
+      const map = CT.cutMap(file, tr, 25);
+      const B = await map.boundary(0), gap = S1.quiet[0];
+      assert.ok(Math.abs(gap[0] - 1.0) < 1e-9);
+      assert.ok(B.ok);
+      for (const u of [B.endT, B.startT]) { assert.ok(u >= gap[0] - 0.01 && u <= gap[1] + 0.01, 'mimo pauzu ' + u); assert.ok(Math.abs(u * 25 - Math.round(u * 25)) < 1e-6, 'není na snímku ' + u); }
+    });
+    await t('cutBounds: konec věty i a začátek věty i+1 mají stejný verdikt (symetrie)', async () => {
+      const { t: tr, file } = mk(S1);
+      const S = tr.sentences;
+      assert.ok(S.length >= 3);
+      for (let i = 0; i < S.length - 1; i++) {
+        const x = await CT.cutBounds(file, tr, S[i].w0, S[i].w1), y = await CT.cutBounds(file, tr, S[i + 1].w0, S[i + 1].w1);
+        assert.strictEqual(x.outOk, y.inOk, `věta ${i + 1}|${i + 2}`);
+      }
+    });
+    await t('nearestClean: nejbližší čistá hranice do 3 slov a 1,2 s, dál odmítne', async () => {
+      // 12 slov po 0,5 s; čisté jen mezery za slovem 1 a 8 (0,4 s ticha), jinak souvislá řeč
+      const sp = []; for (let i = 0; i < 12; i++) sp.push({ w: 'a' + i, d: 0.5, gap: i === 1 || i === 8 ? 0.4 : 0 });
+      const { t: tr, file } = mk(synth(sp));
+      const map = CT.cutMap(file, tr, 0), W = tr.words;
+      const o1 = await CT.nearestClean(map, W, 'out', 2, {});          // konec slovem 2 → o slovo dřív (konec 1)
+      assert.ok(o1 && o1.j === 1 && o1.added === false && o1.changed.join() === '2', JSON.stringify(o1 && o1.j));
+      const i1 = await CT.nearestClean(map, W, 'in', 4, {});            // začátek slovem 4 → o 2 slova dřív (začátek 2, 1,0 s) = přidá slova 2 a 3
+      assert.ok(i1 && i1.j === 2 && i1.d === -2 && i1.added === true && i1.changed.join() === '2,3', JSON.stringify(i1 && [i1.j, i1.d, i1.changed]));
+      const i2 = await CT.nearestClean(map, W, 'in', 5, {});            // 3 slova = 1,5 s > 1,2 s → odmítnuto
+      assert.strictEqual(i2, null);
+      assert.strictEqual(await CT.nearestClean(map, W, 'out', 5, {}), null, 'nejbližší čistá hranice za slovem 8 je 3 slova dál (1,5 s > 1,2 s)');
+      const far = await CT.nearestClean(map, W, 'out', 5, { maxWords: 10, maxSecs: 10 });
+      assert.ok(far && far.j === 8 && far.added, 'bez limitu najde konec slovem 8');
+      assert.strictEqual(await CT.nearestClean(map, W, 'out', 5, { maxWords: 10, maxSecs: 10, dir: -1 }).then((r) => r && r.j), 1, 'směr dozadu najde konec slovem 1');
+    });
+    await t('nearestClean: při shodě vzdálenosti přednost slovům téže věty před cizí větou', async () => {
+      // čisté jsou hranice za slovem 2 a za slovem 4 (stejně daleko od slova 3); slovo 3 je jedna věta s 4, slovo 2 je jiná věta
+      const sp = []; for (let i = 0; i < 8; i++) sp.push({ w: 'b' + i, d: 0.3, gap: i === 2 || i === 4 ? 0.4 : 0 });
+      const { t: tr, file } = mk(synth(sp));
+      const map = CT.cutMap(file, tr, 0);
+      const sentOf = (q) => (q <= 2 ? 1 : 2);
+      const r = await CT.nearestClean(map, tr.words, 'in', 3, { sentOf }); // začátek slovem 3: začátek 3 je mezera 2|3 (čistá, d 0)
+      assert.ok(r && r.j === 3 && r.d === 0);
+      const r2 = await CT.nearestClean(map, tr.words, 'out', 3, { sentOf }); // konec slovem 3: konec 2 (ubere slovo 3, věta 2) × konec 4 (přidá slovo 4, věta 2)
+      assert.ok(r2 && r2.j === 4 && !r2.foreign, 'obě změny jsou o 1 slovo, vybere se ta ve větě slova 3: ' + JSON.stringify(r2 && [r2.j, r2.foreign]));
+      const r3 = await CT.nearestClean(map, tr.words, 'out', 3, { sentOf: (q) => (q <= 3 ? 1 : 2) });
+      assert.ok(r3 && r3.j === 2 || r3.j === 4, 'jinak jedna z nich');
+      assert.ok(r3.j === 2 && !r3.foreign, 'konec 2 jen ubírá slovo téže věty, konec 4 by přidal cizí větu: ' + r3.j);
+    });
+    await t('brána: čistý výběr projde beze změny, nečistý kraj se posune a ohlásí, nečistý bez náhrady vrátí picks', async () => {
+      const sp = []; for (let i = 0; i < 12; i++) sp.push({ w: 'c' + i + (i === 1 || i === 8 || i === 11 ? '.' : ''), d: 0.5, gap: i === 1 || i === 8 ? 0.4 : 0 });
+      const { t: tr, file } = mk(synth(sp));
+      const map = CT.cutMap(file, tr, 25);
+      const M = { id: 'm1' };
+      const S = tr.sentences; // věty: 0–1, 2–8, 9–11
+      assert.strictEqual(S.length, 3);
+      const g0 = await CC.cleanGate(CT, M, tr, map, [{ a: S[1].w0, b: S[1].w1, id0: 2, id1: 2 }]);
+      assert.deepStrictEqual([g0.moved.length, g0.refused.length, g0.segments.length], [0, 0, 1]);
+      // rozsah slov 5–6: začátek by musel o 3 slova (1,5 s > 1,2 s) dřív → odmítnuto s picks
+      const g1 = await CC.cleanGate(CT, M, tr, map, [{ a: 5, b: 6, id0: 2, id1: 2 }]);
+      assert.strictEqual(g1.refused.length, 1);
+      assert.ok(/replace picks #2 with \[/.test(g1.refused[0]), g1.refused[0]);
+      assert.ok(/start 3 words earlier \(adds "c2 c3 c4"\) → replace picks #2 with \[2\]/.test(g1.refused[0]), g1.refused[0]);
+      // rozsah 2–7 (začátek čistý, konec o 1 slovo vedle mezery 8): konec 7 → konec 8 je o slovo dál a čistý
+      const g2 = await CC.cleanGate(CT, M, tr, map, [{ a: 2, b: 7, id0: 2, id1: 2 }]);
+      assert.strictEqual(g2.refused.length, 0, g2.refused.join('|'));
+      assert.strictEqual(g2.moved.length, 1);
+      assert.ok(/#2 end: moved 1 word later – added "c8\."/.test(g2.moved[0]), g2.moved[0]);
+      // náhradní picks jsou ve stejné syntaxi jako vstup: picksFor
+      assert.strictEqual(CC.picksFor(tr, 0, 11), '[1,2,3]');
+      assert.strictEqual(CC.picksFor(tr, 1, 9), '[{"id":1,"fromWord":1},2,{"id":3,"toWord":0}]');
+    });
+    await t('snapRawCut: bod v řeči se přichytí na pauzu do ±0,3 s, čistý zůstane, daleká pauza = unclean, ticho = unmeasured', async () => {
+      const sp = []; for (let i = 0; i < 10; i++) sp.push({ w: 'd' + i, d: 0.6, gap: i === 3 ? 0.4 : 0 });
+      const S = synth(sp), file = { pcm16k: S.pcm, name: 'syn' };
+      const gap = S.quiet[0];
+      const inSpeech = gap[0] - 0.2;
+      const r = await CT.snapRawCut(file, inSpeech, 0.3, 25, 1);
+      assert.strictEqual(r.status, 'moved', JSON.stringify(r));
+      assert.ok(r.t >= gap[0] - 0.01 && r.t <= gap[1] + 0.01, 'v pauze: ' + r.t);
+      const ok = await CT.snapRawCut(file, (gap[0] + gap[1]) / 2, 0.3, 0, 1);
+      assert.strictEqual(ok.status, 'clean'); assert.ok(Math.abs(ok.t - (gap[0] + gap[1]) / 2) < 1e-9);
+      const far = await CT.snapRawCut(file, gap[0] - 1.0, 0.3, 25, -1);
+      assert.strictEqual(far.status, 'unclean');
+      const sil = await CT.snapRawCut({ pcm16k: new Float32Array(10 * SR), name: 'ticho' }, 3, 0.3, 25, -1);
+      assert.strictEqual(sil.status, 'unmeasured');
+      const near = await CT.nearestCleanCut(file, gap[0] - 0.15, 0.5, 0, 1);
+      assert.ok(near && near.moved && near.d <= 0.5 && near.t >= gap[0] - 0.01, JSON.stringify(near));
+      assert.strictEqual(await CT.nearestCleanCut(file, gap[0] - 1.0, 0.2, 0, 1), null);
+    });
+    await t('krátké ticho: 70 ms při přibližných časech slov NENÍ čisté, při přesných a sedící mezeře ano, 200 ms čisté vždy', async () => {
+      const sp = []; for (let i = 0; i < 6; i++) sp.push({ w: 'g' + i + (i === 2 ? '.' : ''), d: 0.6, gap: i === 1 ? 0.07 : i === 3 ? 0.2 : 0 });
+      const S = synth(sp), file = { pcm16k: S.pcm, name: 'kratke' };
+      const mkT = (approx) => { const w = S.words.map((x) => (approx ? { ...x, approx: true } : { ...x })); const t = { words: w, duration: S.duration }; t.sentences = CT.sentences(w); return t; };
+      const ap = CT.cutMap(file, mkT(true), 0), pr = CT.cutMap(file, mkT(false), 0);
+      const a1 = await ap.boundary(1), p1 = await pr.boundary(1);
+      assert.strictEqual(a1.ok, false); assert.strictEqual(a1.why, 'short'); assert.ok(a1.silMs >= 60 && a1.silMs < 150, 'silMs ' + a1.silMs);
+      assert.strictEqual(p1.ok, true, 'přesné časy + mezera přepisu: ' + p1.why);
+      assert.strictEqual((await ap.boundary(3)).ok, true, '200 ms přibližné');
+      assert.strictEqual((await pr.boundary(3)).ok, true, '200 ms přesné');
+      // přesné časy, ale pauza NESEDÍ na mezeru přepisu (slova posunutá o 0,4 s) → platí pravidlo 150 ms
+      const w2 = S.words.map((x) => ({ ...x, s: x.s + 0.4, e: x.e + 0.4 })); const t2 = { words: w2, duration: S.duration }; t2.sentences = CT.sentences(w2);
+      assert.strictEqual((await CT.cutMap(file, t2, 0).boundary(1)).ok, false);
+      // ruční časy (bez slov): 70 ms není jisté, 200 ms ano; cutCheck říká proč
+      const g1 = S.quiet[0], g3 = S.quiet[1];
+      const c1 = await CT.cutCheck(file, (g1[0] + g1[1]) / 2), c3 = await CT.cutCheck(file, (g3[0] + g3[1]) / 2);
+      assert.ok(c1.clean === false && c1.state === 'short' && c1.silMs < 150, JSON.stringify(c1));
+      assert.ok(c3.clean === true && c3.state === 'clean' && c3.silMs >= 150, JSON.stringify(c3));
+      assert.strictEqual((await CT.cutCheck(file, g1[0] - 0.3)).state, 'speech');
+      const r1 = await CT.snapRawCut(file, (g1[0] + g1[1]) / 2, 0.05, 0, 1);
+      assert.strictEqual(r1.status, 'unclean'); assert.strictEqual(r1.state, 'short');
+    });
+    await t('surePauses: jisté pauzy ≥ 150 ms ze syntetické řeči, 70 ms mezi ně nepatří, lazy cache', async () => {
+      const sp = []; for (let i = 0; i < 6; i++) sp.push({ w: 'g' + i, d: 0.6, gap: i === 1 ? 0.07 : i === 3 ? 0.3 : 0 });
+      const S = synth(sp), file = { pcm16k: S.pcm, name: 'sp1' };
+      const r = await CT.surePauses(file, 0, S.duration);
+      assert.ok(r.every((x) => x.e - x.s >= 0.15), JSON.stringify(r));
+      const g3 = S.quiet[1], g1 = S.quiet[0];
+      assert.ok(r.some((x) => x.s <= g3[0] + 0.05 && x.e >= g3[1] - 0.05), '300 ms pauza chybí');
+      assert.ok(!r.some((x) => x.s < g1[1] && x.e > g1[0]), '70 ms pauza nemá být jistá');
+      assert.deepStrictEqual(await CT.surePauses(file, 0, S.duration), r);
+    });
+    await t('pausesnap: bod střihu v pauze, přednost stávajících cílů, mezipaměť po kusech', async () => {
+      const PS = require('../src/core/pausesnap');
+      const r = { s: 10, e: 10.4 };
+      const o = PS.pausePoint(r, 'out', 25), i = PS.pausePoint(r, 'in', 25), m = PS.pausePoint(r, 'razor', 25);
+      assert.ok(o > 10.02 && o < 10.2 && i > 10.2 && i < 10.38 && Math.abs(m - 10.2) < 0.05);
+      for (const x of [o, i, m]) assert.ok(Math.abs(x * 25 - Math.round(x * 25)) < 1e-6, 'snímek');
+      assert.strictEqual(PS.pausePoint({ s: 10, e: 10.05 }, 'out', 25), null, 'pauza užší než mřížka snímků');
+      const clip = { start: 100, in: 8, out: 20 };
+      assert.deepStrictEqual(PS.clipPausePoints(clip, [r, { s: 30, e: 31 }], 'razor', 0).map((x) => +x.toFixed(2)), [102.2]);
+      assert.deepStrictEqual(PS.nearestPoint([1, 2, 3.2], 3, 0.5), { t: 3.2, d: 0.20000000000000018 });
+      assert.strictEqual(PS.nearestPoint([1], 3, 0.5), null);
+      assert.deepStrictEqual(PS.chooseSnap({ t: 5, snapped: true }, [5.1], 5.05, 1), { t: 5, snapped: true });
+      assert.deepStrictEqual(PS.chooseSnap({ t: 5.05, snapped: false }, [5.1, 9], 5.05, 1), { t: 5.1, snapped: true, pause: true });
+      assert.deepStrictEqual(PS.chooseSnap({ t: 5.05, snapped: false }, [9], 5.05, 1), { t: 5.05, snapped: false });
+      assert.strictEqual(PS.cutTip({ clean: true }), null);
+      assert.strictEqual(PS.cutTip({ clean: null }), null);
+      assert.strictEqual(PS.cutTip({ clean: false, state: 'short', silMs: 90 }), 'Pause too short to be sure (90 ms)');
+      assert.strictEqual(PS.cutTip({ clean: false, state: 'speech' }), 'Cut inside speech – a word may be clipped');
+      let calls = 0; const got = [];
+      const pc = new PS.PauseCache(async (k, a, b) => { calls++; return [{ s: a + 10, e: a + 11 }]; }, (k) => got.push(k), 30);
+      assert.deepStrictEqual(pc.get('m', 5, 20), []); // první dotaz: nic, kus se donačítá
+      await new Promise((rs) => setTimeout(rs, 10));
+      assert.strictEqual(calls, 1); assert.deepStrictEqual(got, ['m']);
+      assert.strictEqual(pc.get('m', 5, 20).length, 1);
+      pc.get('m', 5, 20); assert.strictEqual(calls, 1, 'kus se nevyžádá dvakrát');
+      pc.get('m', 5, 70); await new Promise((rs) => setTimeout(rs, 10)); assert.strictEqual(calls, 3, 'jen chybějící kusy');
+    });
+    await t('cutCheck: změří úroveň a čistotu bodu střihu', async () => {
+      const sp = []; for (let i = 0; i < 6; i++) sp.push({ w: 'e' + i, d: 0.6, gap: i === 2 ? 0.4 : 0 });
+      const S = synth(sp), file = { pcm16k: S.pcm, name: 'syn' }, gap = S.quiet[0];
+      const a = await CT.cutCheck(file, (gap[0] + gap[1]) / 2), b = await CT.cutCheck(file, gap[0] - 0.3);
+      assert.ok(a.measurable && a.clean === true && a.db < -15, JSON.stringify(a));
+      assert.ok(b.measurable && b.clean === false && b.db > -6, JSON.stringify(b));
+    });
+    await t('sequenceCuts: zvukové střihy A1 s úrovní a verdiktem (navazující klipy se nepočítají)', async () => {
+      const sp = []; for (let i = 0; i < 6; i++) sp.push({ w: 'f' + i, d: 0.6, gap: i === 2 ? 0.4 : 0 });
+      const S = synth(sp), file = { pcm16k: S.pcm, name: 'syn' }, gap = S.quiet[0], mid = (gap[0] + gap[1]) / 2;
+      const m = { id: 'mS', hasAudio: true };
+      const s = newSequence({ fps: 25 });
+      // klip 1 končí v pauze, klip 2 začíná v řeči; za ním navazující kus téhož zdroje (bez střihu)
+      s.tracks.audio[0].clips.push(newClip({ ...M, id: 'mS' }, 'audio', 0, 0.5, mid), newClip({ ...M, id: 'mS' }, 'audio', mid - 0.5, gap[1] + 0.2, gap[1] + 1.0), newClip({ ...M, id: 'mS' }, 'audio', mid - 0.5 + 0.8, gap[1] + 1.0, gap[1] + 1.6));
+      s.tracks.audio[0].clips[1].start = mid - 0.5; s.tracks.audio[0].clips[2].start = mid - 0.5 + 0.8;
+      const cuts = await CT.sequenceCuts(s, { mediaById: () => m, fileOf: () => file, clipEnd });
+      assert.strictEqual(cuts.length, 4, JSON.stringify(cuts.map((c) => c.side)));
+      assert.deepStrictEqual(cuts.map((c) => c.side), ['in', 'out', 'in', 'out']);
+      assert.strictEqual(cuts[1].clean, true); assert.strictEqual(cuts[2].clean, false);
+    });
+  }
   console.log(`\n${ok} prošlo, ${fail} selhalo`);
   process.exit(fail ? 1 : 0);
 })();

@@ -6,6 +6,7 @@ const E = require('../core/edit');
 const { timecode, clamp } = require('../core/util');
 const { WAVE_RATE } = require('../core/media');
 const ICONS = require('./icons');
+const PS = require('../core/pausesnap');
 
 const LANE_H = 44, SEP_H = 7, CAP_H = 26, RULER_H = 64, EDGE = 7;
 const LANE_MIN = 26, LANE_MAX = 150;
@@ -21,6 +22,52 @@ function createTimeline(app) {
   const TRANS_LABEL = { cross: 'Cross Dissolve', dipBlack: 'Dip to Black', dipWhite: 'Dip to White' };
   const TN_DEC = () => (window.TN && window.TN.lang === 'cs' ? ',' : '.');
   let rafPending = false;
+
+  /* ---------- jisté pauzy (≥ 150 ms): značení, přichytávání, červené značky nečistých střihů (src/core/pausesnap.js) ---------- */
+  const PAUSE_MIN_PPS = 17; // při menším zvětšení by 150 ms bylo užší než ~2,5 px – nic se nekreslí ani nežádá
+  let pauseTimer = 0;
+  const pauseCache = new PS.PauseCache((mediaId, a, b) => {
+    const asr = window.__pzASR, m = app.project.mediaById(mediaId);
+    return asr && asr.surePauses && m && !m.missing && m.hasAudio !== false ? asr.surePauses(m, a, b) : [];
+  }, () => { clearTimeout(pauseTimer); pauseTimer = setTimeout(() => renderLanesOnly(), 80); });
+  /** Jisté pauzy zdroje v [a, b] z paměti (chybějící kusy se donačtou na pozadí a osa se překreslí). */
+  const pausesOf = (mediaId, a, b) => pauseCache.get(mediaId, a, b);
+  /** Zvukové klipy, jejichž pauzy se použijí pro klip c: sám zvukový klip, u obrazu propojený zvuk. */
+  function audioOf(s, c) { return c.kind === 'audio' ? [c] : E.linked(s, c).filter((x) => x.kind === 'audio'); }
+  /** Body střihu v pauzách (čas sekvence) pro zvukové klipy clips; kind 'in' | 'out' | 'razor'. Jen z paměti, jen při dost velkém zoomu. */
+  function pausePointsFor(s, clips, kind, t0, t1) {
+    if (!app.snap || pps < PAUSE_MIN_PPS) return [];
+    const out = [];
+    for (const c of clips) {
+      if (c.disabled || clipEnd(c) < t0 || c.start > t1) continue;
+      const a = c.in + Math.max(0, t0 - c.start), b = c.in + Math.min(c.out - c.in, t1 - c.start);
+      out.push(...PS.clipPausePoints(c, pausesOf(c.mediaId, a, b), kind, s.fps));
+    }
+    return out;
+  }
+  // nečisté střihy: po každé úpravě (odloženě) změřit zvukové střihy A1 a nakreslit červené značky; po opravě zmizí
+  let cutSt = { sig: '', list: [], timer: 0 };
+  function cutSig(s) {
+    const a1 = s.tracks.audio[0];
+    return s.id + '|' + (a1 ? a1.clips.map((c) => [c.mediaId, c.start.toFixed(3), c.in.toFixed(3), c.out.toFixed(3), c.disabled ? 1 : 0].join(',')).join(';') : '');
+  }
+  function scheduleCuts(s) {
+    const asr = window.__pzASR;
+    if (!asr || !asr.sequenceCuts || !s.tracks.audio[0] || s.tracks.audio[0].clips.length > 400) return;
+    const sig = cutSig(s);
+    if (cutSt.sig === sig) return;
+    clearTimeout(cutSt.timer);
+    cutSt.timer = setTimeout(async () => {
+      const s2 = seq();
+      if (!s2 || cutSig(s2) !== sig) return;
+      let list = [];
+      try { list = (await asr.sequenceCuts(s2)).filter((c) => c.clean === false); } catch (e) { return; }
+      const s3 = seq();
+      if (!s3 || cutSig(s3) !== sig) return; // mezitím další úprava – spočítá se znovu
+      cutSt = { sig, list, timer: 0 };
+      renderLanesOnly();
+    }, 700);
+  }
 
   const seq = () => app.seq();
   // výška stop jako v Premiere (Ctrl+= / Ctrl+- video, Alt+= / Alt+- audio)
@@ -139,6 +186,7 @@ function createTimeline(app) {
     updatePlayhead();
     drawRuler();
     updateZoomBar();
+    scheduleCuts(s);
   }
 
   function renderHeads(s) {
@@ -279,6 +327,9 @@ function createTimeline(app) {
           }
         }
       }
+      if (l.type === 'audio' && l.ti === 0 && cutSt.sig === cutSig(s)) {
+        for (const c of cutSt.list) { const tip = PS.cutTip(c); if (tip) h += `<div class="cutbad ${c.side}" style="left:${xOf(c.seqTime)}px" title="${tip}"></div>`; }
+      }
       if (app.gapSel && app.gapSel.kind === l.type && app.gapSel.ti === l.ti) {
         h += `<div class="gap-sel" style="left:${xOf(app.gapSel.start)}px;width:${xOf(app.gapSel.end - app.gapSel.start)}px"></div>`;
       }
@@ -314,6 +365,14 @@ function createTimeline(app) {
       for (let i = i0; i < i1 && i < peaks.length; i++) if (peaks[i] > v) v = peaks[i];
       const hh = Math.min(1, v / 255 * Math.min(1.4, gain)) * (H - 12) / 2;
       g.fillRect(x, mid - hh, 1, Math.max(1, hh * 2));
+    }
+    // jisté pauzy (≥ 150 ms): světlý pruh u spodní hrany klipu přes vlnu (jen při dost velkém zoomu a u měřitelné řeči)
+    if (pps >= PAUSE_MIN_PPS && pauseCache) {
+      g.fillStyle = 'rgba(120,200,255,.55)';
+      for (const r of pausesOf(c.mediaId, c.in + a / pps, c.in + b / pps)) {
+        const x0 = (Math.max(r.s, c.in) - c.in) * pps - a, x1 = (Math.min(r.e, c.out) - c.in) * pps - a;
+        if (x1 > 0 && x0 < cv.width) g.fillRect(Math.max(0, x0), H - 4, Math.max(2, x1 - Math.max(0, x0)), 3);
+      }
     }
   }
 
@@ -408,11 +467,15 @@ function createTimeline(app) {
     }
     return pts;
   }
-  function snapTime(s, t, exclude) {
+  /** pz = { clips: zvukové klipy, kind: 'in' | 'out' | 'razor' } – po stávajících cílech (priorita) se zkusí i jisté pauzy. */
+  function snapTime(s, t, exclude, pz) {
     if (!app.snap) return { t, snapped: false };
     let best = null, bd = 9 / pps;
     for (const p of snapPoints(s, exclude)) { const d = Math.abs(p - t); if (d < bd) { bd = d; best = p; } }
-    return best === null ? { t, snapped: false } : { t: best, snapped: true };
+    const ex = best === null ? { t, snapped: false } : { t: best, snapped: true };
+    if (ex.snapped || !pz) return ex;
+    const r = PS.chooseSnap(ex, pausePointsFor(s, pz.clips, pz.kind, t - 9 / pps, t + 9 / pps), t, 9 / pps);
+    return r.pause ? { t: E.snapT(s, r.t), snapped: true, pause: true } : r;
   }
   function showSnap(t) {
     if (t === null) { snapEl.style.display = 'none'; return; }
@@ -545,6 +608,12 @@ function createTimeline(app) {
       let best = null, bd = 8 / pps;
       for (const p of [s.playhead || 0, ...E.editPoints(s)]) { const d = Math.abs(p - t); if (d < bd) { bd = d; best = p; } }
       if (best !== null) t = best;
+      else {
+        // žádný stávající cíl v dosahu → střed jisté pauzy ve zvuku pod kurzorem
+        const raw = tAt(clientX), clips = s.tracks.audio.filter((tr) => !tr.muted).flatMap((tr) => tr.clips);
+        const n = PS.nearestPoint(pausePointsFor(s, clips, 'razor', raw - 8 / pps, raw + 8 / pps), raw, 8 / pps);
+        if (n) t = E.snapT(s, n.t);
+      }
     }
     return t;
   }
@@ -669,7 +738,9 @@ function createTimeline(app) {
     } else if (drag.type === 'trim') {
       const c = drag.clip;
       let t = tAt(ev.clientX);
-      const sn = snapTime(s, t, new Set([c.id]));
+      // pauzy z celého zdroje, ne jen z dnešního rozsahu klipu – okraj se dá k pauze i prodloužit (ne jen zkrátit)
+      const full = audioOf(s, c).map((x) => { const mm = app.project.mediaById(x.mediaId); return { mediaId: x.mediaId, start: x.start - x.in, in: 0, out: Math.max(x.out, (mm && mm.duration) || 0) }; });
+      const sn = snapTime(s, t, new Set([c.id]), { clips: full, kind: drag.edge });
       t = sn.t;
       showSnap(sn.snapped ? t : null);
       const m = app.project.mediaById(c.mediaId);

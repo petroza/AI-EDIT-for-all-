@@ -209,6 +209,8 @@ const RULES = [
   [/^Media offline: (.+) – the file was moved or renamed\. Import it from its new place \(File → Import\) and the clips reconnect\.$/, 'Médium offline: $1 – soubor byl přesunut nebo přejmenován. Naimportuj ho z nového místa (Soubor → Importovat) – klipy se samy připojí.'],
   [/^Media offline: (.+)$/, 'Médium offline: $1'],
   [/^Cannot write to the folder (.+) – choose another place to save\.$/, 'Do složky $1 nejde zapisovat – vyber jiné místo pro uložení.'],
+  [/^Cut inside speech – a word may be clipped$/, 'Střih uprostřed řeči – slovo může být useknuté'],
+  [/^Pause too short to be sure \((\d+) ms\)$/, 'Pauza je příliš krátká na jistotu ($1 ms)'],
   [/^The cut is in the middle of the word “(.+)” – move it into a pause \(Q \/ W, or drag the edit\)\.$/, 'Střih je uprostřed slova „$1“ – posuň ho do pauzy (Q / W nebo tažením střihu).'],
   [/^The file (.+) already exists\.$/, 'Soubor $1 už existuje.'],
   [/^The gap stays open: another clip lies across it \(B-roll, music\)\. To remove the part from all tracks use Extract \(I and O around it, then the apostrophe key\)\.$/, 'Mezera zůstala: přes ni leží jiný klip (b-roll, hudba). Úsek ze všech stop vyjmeš přes Extract (I a O kolem něj, pak klávesa apostrof).'],

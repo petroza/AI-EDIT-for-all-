@@ -6,6 +6,7 @@ const vfs = require('../shims/vfs');
 const T = require('./transcripts');
 const CAP = require('./captions');
 const RF = require('./reframe');
+const CC = require('./cleancut');
 const { clipEnd, seqDuration } = require('../../src/core/model');
 const { r3, timecode } = require('../../src/core/util');
 
@@ -48,7 +49,44 @@ function createTools(ctx) {
     if (!s) throw new Error('Sequence not found: ' + name + '. Sequences: ' + p.sequences.map((x) => x.name).join(', '));
     return s;
   }
-  function line(t, s) { return `${s.cont ? '↳' : ''}#${s.id} [${fmt(s.s)}–${fmt(s.e)}] ${T.textOf(t, s)}`; }
+  function line(t, s, mk) { const x = mk && mk.get(s.id); return `${s.cont ? '↳' : ''}#${s.id} [${fmt(s.s)}–${fmt(s.e)}] ${x ? x + ' ' : ''}${T.textOf(t, s)}`; }
+
+  /* ---- Čisté střihy: značky v přepisu, brána při stavbě, ověření hotové sekvence (T.cutMap, viz ai/transcripts.js) ---- */
+  const LEGEND = 'Cut marks: ✗S = a clip cannot START cleanly at this sentence, ✗E = a clip cannot END cleanly after it (no silence of ≥ 150 ms there – shorter silences can be a consonant inside a word). Unmarked edges are clean. build_sequence_from_transcript moves such an edge by up to 3 words (≤ 1.2 s) or refuses with NOT BUILT and suggests picks.';
+  const LEGEND_GAPS = 'Word gaps (words: true): "|" after a word = a clip may END after this word or START at the next one cleanly (use it for fromWord/toWord); no "|" = no clean cut there.';
+  const legend = (mk) => (mk && mk.size ? '\n' + LEGEND : '');
+  /** Věty s nečistým začátkem/koncem → Map(id → '✗S' | '✗E' | '✗SE'); jen nečisté (šetří tokeny). Bez zvuku prázdná mapa. */
+  async function cutMarks(m, t, sents) {
+    const mk = new Map();
+    try {
+      const map = T.cutMap(fileOf(m), t, m.fps || 25);
+      for (const s of sents) {
+        const bs = await map.boundary(s.w0 - 1), be = await map.boundary(s.w1);
+        const x = (bs && !bs.ok ? 'S' : '') + (be && !be.ok ? 'E' : '');
+        if (x) mk.set(s.id, '✗' + x);
+      }
+    } catch (e) { /* bez zvuku: bez značek */ }
+    return mk;
+  }
+  /** Indexy slov (v t.words), za kterými je čistá mezera (konec klipu / začátek dalšího); prázdná množina bez zvuku. */
+  async function cleanGaps(m, t, sents) {
+    const g = new Set();
+    try {
+      const map = T.cutMap(fileOf(m), t, m.fps || 25);
+      for (const s of sents) for (let q = s.w0; q <= s.w1; q++) { const B = await map.boundary(q); if (B && B.ok) g.add(q); }
+    } catch (e) { /* bez zvuku */ }
+    return g;
+  }
+  /** Po stavbě: změří každý zvukový střih na A1 (T.sequenceCuts) → řádek „Verified: N/N audio cuts in a pause.“ + případné nálezy. */
+  async function verifyLine(seqId) {
+    try {
+      const s = seqOf(seqId);
+      const cuts = await T.sequenceCuts(s, { mediaById: (id) => project().mediaById(id), fileOf: (m) => fileOf(m), clipEnd });
+      const meas = cuts.filter((c) => c.clean !== null), good = meas.filter((c) => c.clean), bad = meas.filter((c) => !c.clean);
+      return `\nVerified: ${good.length}/${meas.length} audio cuts in a pause.` + (cuts.length > meas.length ? ` (${cuts.length - meas.length} not measurable – no speech level there)` : '')
+        + (bad.length ? '\n⚠ NOT verified clean: ' + bad.map((c) => `${c.side === 'in' ? 'start' : 'end'} at ${fmt(c.seqTime)} s – ${c.state === 'short' ? `pause too short to be sure (${c.silMs} ms)` : `inside speech (${c.db === null ? '?' : Math.round(c.db)} dB re speech)`}`).join('; ') : '');
+    } catch (e) { return '\n⚠ Cut verification failed: ' + (e && e.message || e); }
+  }
 
   /** Slova sekvence v čase timeline (z přepisů zdrojů klipů na zvukové stopě). */
   async function seqWords(s) {
@@ -163,13 +201,14 @@ function createTools(ctx) {
       const m = mediaOf(a.source);
       const t = await transcriptOf(m);
       const from = a.fromId || 1, to = a.toId || Math.min(t.sentences.length, from + 199);
-      const rows = t.sentences.filter((s) => s.id >= from && s.id <= to).map((s) => {
-        let r = line(t, s);
-        if (a.words) r += '\n   ' + t.words.slice(s.w0, s.w1 + 1).map((w, i) => `${i}:${w.w}`).join(' ');
+      const sel = t.sentences.filter((s) => s.id >= from && s.id <= to), mk = await cutMarks(m, t, sel), gaps = a.words ? await cleanGaps(m, t, sel) : new Set();
+      const rows = sel.map((s) => {
+        let r = line(t, s, mk);
+        if (a.words) r += '\n   ' + t.words.slice(s.w0, s.w1 + 1).map((w, i) => `${i}:${w.w}${gaps.has(s.w0 + i) ? '|' : ''}`).join(' ');
         return r;
       });
       const note = t.partial ? `\n(Partial transcript – transcription is still running, done up to ${fmt(t.upTo)} s of ${fmt(t.duration)} s. More sentences will follow; the last one may be cut off.)` : '';
-      return `${m.name} – sentences ${from}–${to} of ${t.sentences.length}\n${rows.join('\n')}` + note;
+      return `${m.name} – sentences ${from}–${to} of ${t.sentences.length}\n${rows.join('\n')}` + legend(mk) + (gaps.size ? '\n' + LEGEND_GAPS : '') + note;
     },
 
     async search_transcript(a) {
@@ -177,7 +216,9 @@ function createTools(ctx) {
       const t = await transcriptOf(m);
       const qs = String(a.query).split('|').map((q) => norm(q.trim())).filter(Boolean);
       const hits = t.sentences.filter((s) => { const x = norm(T.textOf(t, s)); return qs.some((q) => x.includes(q)); });
-      return hits.length ? hits.slice(0, 80).map((s) => line(t, s)).join('\n') + (hits.length > 80 ? `\n… ${hits.length - 80} more` : '') : 'No match.';
+      if (!hits.length) return 'No match.';
+      const mk = await cutMarks(m, t, hits.slice(0, 80));
+      return hits.slice(0, 80).map((s) => line(t, s, mk)).join('\n') + (hits.length > 80 ? `\n… ${hits.length - 80} more` : '') + legend(mk);
     },
 
     async build_sequence_from_transcript(a) {
@@ -205,37 +246,69 @@ function createTools(ctx) {
         if (s.cont && !picked.has(id - 1)) warnings.push(`#${id} continues #${id - 1}, which is not used – it may start mid-thought`);
       }
       if (!ranges.length) throw new Error('No valid picks.');
-      const segments = [];
-      let approx = false;
-      for (const r of ranges) {
-        const b = await T.cutBounds(f, t, r.a, r.b);
-        segments.push({ source: m.id, in: b.in, out: b.out });
-        if (b.approx) approx = true;
-        // podle zvuku v hranici není pauza (souvislá řeč) – střih může useknout slovo: AI to musí vědět a vyměnit větu (v MCP verzi `edges`)
-        if (b.inOk === false) warnings.push(`⚠ #${r.id0}: no pause in the audio at the start of the clip (continuous speech) – the first word may be clipped; use a neighbouring sentence that starts after a pause`);
-        if (b.outOk === false) warnings.push(`⚠ #${r.id1}: no pause in the audio at the end of the clip (continuous speech) – the last word may be clipped; use a neighbouring sentence that ends before a pause`);
+      // Brána: žádná sekvence s hranou uprostřed řeči. Nečistý kraj se posune na nejbližší čistou hranici (≤ 3 slova, ≤ 1,2 s),
+      // jinak se nestaví a AI dostane náhradní picks.
+      let map = null;
+      try { map = T.cutMap(f, t, m.fps || 25); await map.boundary(ranges[0].a - 1); } catch (e) { map = null; }
+      let segments = [], moved = [], unverified = false;
+      if (map) {
+        const g = await CC.cleanGate(T, m, t, map, ranges);
+        if (g.refused.length) {
+          return `NOT BUILT – no sequence was created. ${g.refused.length} range(s) of the picks cannot be cut cleanly (a cut would fall inside speech or in a pause too short to be sure, and no clean pause lies within 3 words / 1.2 s of it):\n${g.refused.join('\n')}\nFix: replace the listed picks with the suggested ones (keep all other picks unchanged) and call build_sequence_from_transcript again.`
+            + (warnings.length ? '\nWarnings:\n- ' + warnings.join('\n- ') : '');
+        }
+        segments = g.segments; moved = g.moved;
+      } else {
+        unverified = true; // zvuk nejde přečíst: stavba jako dřív podle přepisu, ale řekne se to
+        for (const r of ranges) { const b = await T.cutBounds(f, t, r.a, r.b, m.fps || 25); segments.push({ source: m.id, in: b.in, out: b.out }); }
       }
       const res = await app().api.buildSequence({ name: a.name || 'AI edit', segments, audioFades: 2 / (m.fps || 25) });
       const fmtInfo = a.format && FORMATS[a.format] ? await setFormat(res.sequenceID, a.format) : await edgeShots(res.sequenceID);
       let capInfo = '';
       if (a.captions) {
         const s = seqOf(res.sequenceID);
-        const caps = captionsFor(s, await seqWords(s));
+        const caps = captionsFor(s, await seqWords(s), null);
         project().edit('AI: Captions', () => { s.captions = caps; });
         capInfo = `, ${caps.length} captions`;
       }
       app().timeline.zoomFit();
+      const ver = unverified ? '\n⚠ The audio of this file could not be analysed – the cuts are NOT verified (they come from the transcript times, about ±0.2 s).' : await verifyLine(res.sequenceID);
       return `Created sequence "${res.name}" – ${fmt(res.duration)} s, ${res.segments} cut(s)${a.format ? ', format ' + a.format : ''}${fmtInfo}${capInfo}.`
-        + (warnings.length ? '\nWarnings:\n- ' + warnings.join('\n- ') : '')
-        + (approx ? '\nNote: in the web version cut points come from phrase timings (about ±0.2 s). Ask the user to listen to each cut and nudge it if a word is clipped (drag the clip edge, or Q / W at the playhead).' : '');
+        + (moved.length ? '\nEdges moved to keep every cut in a pause (the quoted words are what the transcript places at that pause; web word times are approximate, about ±0.2 s):\n- ' + moved.join('\n- ') : '')
+        + ver
+        + (warnings.length ? '\nWarnings:\n- ' + warnings.join('\n- ') : '');
     },
 
     async build_sequence(a) {
       const segs = (a.segments || []).map((g) => ({ source: mediaOf(g.source).id, in: g.in, out: g.out }));
+      // Ruční časy: bod uprostřed řeči se přichytí na nejbližší pauzu do ±0,3 s (hotový čistý bod ani bod bez měřitelné řeči se
+      // nehýbe). Kde pauza není, se postaví i tak (b-roll, hudba, ticho) a výsledek to vypíše.
+      const info = [], unclean = [];
+      for (let i = 0; i < segs.length; i++) {
+        const g = segs[i], m = project().mediaById(g.source);
+        if (!m || !m.hasAudio) continue;
+        let f = null;
+        try { f = fileOf(m); } catch (e) { continue; }
+        const fps = m.fps || 25, pv = segs[i - 1], joined = pv && pv.source === g.source && Math.abs(pv.out - g.in) < 0.001;
+        const o = { in: g.in, out: g.out };
+        try {
+          if (!joined) { const r = await T.snapRawCut(f, g.in, 0.3, fps, -1); if (r.status === 'moved') { info.push(`segment ${i + 1} start ${fmt(g.in)} → ${fmt(r.t)} s`); o.in = r.t; } else if (r.status === 'unclean') unclean.push(`segment ${i + 1} start at ${fmt(g.in)} s (${r.state === 'short' ? `pause only ${r.silMs} ms – too short to be sure` : 'inside speech'})`); }
+          const nx = segs[i + 1];
+          if (!(nx && nx.source === g.source && Math.abs(g.out - nx.in) < 0.001)) { const r = await T.snapRawCut(f, g.out, 0.3, fps, 1); if (r.status === 'moved') { info.push(`segment ${i + 1} end ${fmt(g.out)} → ${fmt(r.t)} s`); o.out = r.t; } else if (r.status === 'unclean') unclean.push(`segment ${i + 1} end at ${fmt(g.out)} s (${r.state === 'short' ? `pause only ${r.silMs} ms – too short to be sure` : 'inside speech'})`); }
+        } catch (e) { continue; /* bez zvuku: beze změny */ }
+        if (o.out > o.in + 1 / fps) { g.in = o.in; g.out = o.out; }
+      }
+      // sousední segmenty téhož zdroje, jejichž společná hranice se posunula jen z jedné strany, zůstanou navazovat
+      for (let i = 1; i < segs.length; i++) if (segs[i].source === segs[i - 1].source && Math.abs(segs[i].in - segs[i - 1].out) < 0.05 && segs[i].in !== segs[i - 1].out) segs[i].in = segs[i - 1].out;
       const res = await app().api.buildSequence({ name: a.name || 'AI edit', segments: segs });
       const fmtInfo = a.format && FORMATS[a.format] ? await setFormat(res.sequenceID, a.format) : await edgeShots(res.sequenceID);
       app().timeline.zoomFit();
-      return `Created sequence "${res.name}" – ${fmt(res.duration)} s${a.format ? ', format ' + a.format : ''}${fmtInfo}.` + (res.warnings && res.warnings.length ? '\nWarnings: ' + res.warnings.join('; ') : '');
+      const ver = await verifyLine(res.sequenceID);
+      return `Created sequence "${res.name}" – ${fmt(res.duration)} s${a.format ? ', format ' + a.format : ''}${fmtInfo}.`
+        + (info.length ? '\nCut points moved to the nearest pause (≤ 0.3 s): ' + info.join('; ') : '')
+        + (unclean.length ? '\n⚠ Not verified clean (no pause of ≥ 150 ms within ±0.3 s – built anyway): ' + unclean.join('; ') + '. Fine for b-roll/music; for speech choose other times or use build_sequence_from_transcript.' : '')
+        + ver
+        + (res.warnings && res.warnings.length ? '\nWarnings: ' + res.warnings.join('; ') : '');
     },
 
     async get_sequence(a) {
@@ -295,29 +368,22 @@ function createTools(ctx) {
       let edges = [];
       try { edges = await RF.verifyEdges(app(), s, (m) => fileOf(m)); } catch (e) { bad.push('frame-by-frame edge check failed: ' + (e && e.message || e)); }
       for (const b of edges) bad.push(`clip ${b.clip} ${b.side === 'start' ? 'starts' : 'ends'} with ${b.frames} frame(s) of another camera at ${fmt(b.t)} s`);
-      // 4) zvuk v bodech střihu: konec a začátek klipu nesmí ležet v hlasité řeči (−9 dB vůči okolí)
-      let measured = 0, loud = 0;
-      const check = async (c, side) => {
-        const m = p.mediaById(c.mediaId); if (!m || !m.hasAudio) return;
-        const tt = side === 'in' ? c.in : c.out;
-        try {
-          const d = await T.speechDb(fileOf(m), tt); if (d === null) return;
+      // 4) zvuk v bodech střihu: konec a začátek klipu nesmí ležet v hlasité řeči (−9 dB vůči okolí); slyšitelné střihy = hranice
+      //    klipů na A1 (obraz se po úklidu krajů může od zvuku lišit o pár snímků) – stejná měření jako ověření po stavbě (verifyLine)
+      let measured = 0, loud = 0, inPause = 0;
+      try {
+        const acuts = await T.sequenceCuts(s, { mediaById: (id) => p.mediaById(id), fileOf: (m) => fileOf(m), clipEnd });
+        for (const c of acuts) {
+          if (c.db === null) continue;
           measured++;
-          if (d > -9) { loud++; bad.push(`${side === 'in' ? 'start' : 'end'} of the clip at ${fmt(c.start)} s (source ${fmt(tt)} s) is inside speech (${Math.round(d)} dB re speech) – a word may be clipped`); }
-        } catch (e) { /* bez zvuku */ }
-      };
-      // slyšitelné střihy = hranice klipů na A1 (obraz se po úklidu krajů může od zvuku lišit o pár snímků)
-      const acuts = [];
-      a1.forEach((c, i) => { const pv = a1[i - 1]; if (!pv || pv.mediaId !== c.mediaId || Math.abs(pv.out - c.in) > EPS) acuts.push(i); });
-      for (let n = 0; n < acuts.length; n++) {
-        await check(a1[acuts[n]], 'in');
-        await check(n + 1 < acuts.length ? a1[acuts[n + 1] - 1] : a1[a1.length - 1], 'out');
-        ctx.progress(`checking cuts ${n + 1}/${acuts.length}`, (n + 1) / acuts.length);
-      }
+          if (c.clean) inPause++;
+          if (c.db > -9) { loud++; bad.push(`${c.side === 'in' ? 'start' : 'end'} of the clip at ${fmt(c.seqTime)} s (source ${fmt(c.srcTime)} s) is inside speech (${Math.round(c.db)} dB re speech) – a word may be clipped`); }
+        }
+      } catch (e) { /* bez zvuku */ }
       ctx.progress('', 1);
       const total = seqDuration(s), ds = shots.map((x) => x.d).sort((x, y) => x - y);
       L.push(`Audit of "${s.name}": ${fmt(total)} s, ${cuts.length} cut(s), ${shots.length} shot(s)${ds.length ? `, shot length min ${fmt(ds[0])} / median ${fmt(ds[Math.floor(ds.length / 2)])} / max ${fmt(ds[ds.length - 1])} s` : ''}.`);
-      L.push(`Cut points measured in the audio: ${measured}, ${loud} inside speech.`);
+      L.push(`Cut points measured in the audio: ${measured}, ${loud} inside speech, ${inPause} in a clean pause (≥ 15 dB below speech).`);
       L.push(bad.length ? `⚠ ${bad.length} issue(s):\n- ` + bad.join('\n- ') : '✔ No issues: structure, A/V sync, frame-by-frame clip edges and audio at the cut points are clean.');
       return L.join('\n');
     },

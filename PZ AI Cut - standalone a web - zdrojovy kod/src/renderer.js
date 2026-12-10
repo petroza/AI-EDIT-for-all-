@@ -9,6 +9,7 @@ const http = require('http');
 const { pathToFileURL } = require('url');
 const { Project, newSequence, clipEnd, seqDuration } = require('./core/model');
 const E = require('./core/edit');
+const PS = require('./core/pausesnap');
 const U = require('./core/util');
 const media = require('./core/media');
 const importer = require('./core/importer');
@@ -554,17 +555,24 @@ const commands = {
   /** Střih (žiletka) uprostřed slova podle přepisu → upozornit, ať se posune do pauzy (jako varování In/Out ve Zdroji). */
   warnMidWord(s, t) {
     const a = window.__pzASR;
-    if (!a || !s) return;
+    if (!a || !a.cutCheck || !s) return;
+    // změřený verdikt (stejné texty jako červené značky na ose): uprostřed řeči / pauza < 150 ms; čistý nebo neměřitelný střih = ticho
+    const jobs = [];
     for (const tr of s.tracks.audio) {
       if (tr.muted) continue;
-      // konec klipu na t (žiletka, ořez konce) i začátek klipu na t (ripple trim začátku, redaktorka S8: „zajímavým“)
-      for (const [c, src] of tr.clips.filter((x) => !x.disabled).flatMap((x) => [[x, x.out, x.start + (x.out - x.in)], [x, x.in, x.start]]).filter(([, , at]) => Math.abs(at - t) < 0.02).map(([x, sv]) => [x, sv])) {
-        const m = project.mediaById(c.mediaId);
-        const tx = m && a.get(m);
-        const w = tx && tx.words && tx.words.find((x) => x.s + 0.04 < src && x.e - 0.04 > src);
-        if (w) { app.toast(`The cut is in the middle of the word “${String(w.w).replace(/[.,!?…]+$/, '')}” – move it into a pause (Q / W, or drag the edit).`, true); return; }
+      for (const c of tr.clips) {
+        if (c.disabled) continue;
+        for (const [src, at] of [[c.out, c.start + (c.out - c.in)], [c.in, c.start]]) {
+          if (Math.abs(at - t) >= 0.02) continue;
+          const m = project.mediaById(c.mediaId);
+          if (m && !m.missing) jobs.push([m, src]);
+        }
       }
     }
+    if (!jobs.length) return;
+    Promise.all(jobs.map(([m, src]) => Promise.resolve(a.cutCheck(m, src)).catch(() => null))).then((rs) => {
+      for (const r of rs) { const tip = PS.cutTip(r); if (tip) { app.toast(tip, true); return; } }
+    });
   },
   addEditAll() { const s = app.seq(); if (s) { app.edit('Add Edit to All Tracks', () => E.razor(s, s.playhead)); app.warnMidWord(s, s.playhead); } },
   delete() {

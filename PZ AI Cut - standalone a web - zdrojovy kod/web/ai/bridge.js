@@ -377,7 +377,24 @@ window.__pzASR = {
   /** verze oprav (pro překreslení panelu po Zpět / opravě) */
   fixesKey: (m) => { const p = window.TN.app.project; return m && p.asrFixes && p.asrFixes[m.id] ? JSON.stringify(p.asrFixes[m.id]).length + ':' + p.asrFixes[m.id].length : ''; },
   on(f) { asrL.add(f); return () => asrL.delete(f); },
-  cutBounds: (m, t, a, b) => T.cutBounds(vfs.getFile(m.path), t, a, b),
+  cutBounds: (m, t, a, b) => T.cutBounds(vfs.getFile(m.path), t, a, b, m.fps || 0),
+  /* ---- Čisté střihy (T.cutMap): podklad pro značky střihů na časové ose ----
+   * sequenceCuts(seq) → Promise<[{ seqTime, side: 'in'|'out', mediaId, srcTime, db, clean, measurable }]>
+   *     zvukové střihy stopy A1: čas v sekvenci, strana klipu (in = začátek, out = konec), čas ve zdroji, hlasitost bodu v dB
+   *     vůči řeči okolí (30ms okno), clean = true (≥ 15 dB pod řečí / hluboký propad) | false (uprostřed řeči) | null (nelze měřit)
+   * nearestCleanCut(media, srcTime, radius = 0.5, opts = { fps, dir }) → Promise<{ t, d, moved } | null>
+   *     nejbližší čistý bod střihu ve zdroji do ±radius s (t = čas ve zdroji, d = vzdálenost, moved = false když už čistý je);
+   *     opts.fps/dir (−1 začátek / +1 konec klipu) zaokrouhlí bod na snímek jako buildSequence
+   * surePauses(media, a, b) → Promise<[{ s, e }]>
+   *     jisté pauzy (ticho ≥ 150 ms, ≥ 15 dB pod řečí) média ve zdrojovém čase překrývající [a, b]; líně po 30s kusech, v paměti;
+   *     bez měřitelné řeči prázdné. Pro značky a přichytávání na časové ose (src/core/pausesnap.js)
+   * cutCheck(media, srcTime) → Promise<{ t, db, clean, measurable, silMs, state: 'clean'|'speech'|'short'|null }>  jeden střih
+   * cutMap(media, transcript, fps) → { boundary(k) → Promise<{ ok, why, endT, startT, … }> }  (mezera mezi slovem k a k+1) */
+  sequenceCuts: (s) => T.sequenceCuts(s, { mediaById: (id) => window.TN.app.project.mediaById(id), fileOf: (m) => vfs.getFile(m.path), clipEnd: require('../../src/core/model').clipEnd }),
+  nearestCleanCut: (m, tSrc, radius = 0.5, o = {}) => T.nearestCleanCut(vfs.getFile(m.path), tSrc, radius, o.fps || 0, o.dir || -1),
+  cutMap: (m, t, fps = 0) => T.cutMap(vfs.getFile(m.path), t, fps),
+  surePauses: (m, a, b) => T.surePauses(vfs.getFile(m.path), a, b),
+  cutCheck: (m, t) => T.cutCheck(vfs.getFile(m.path), t),
   pauseAfter: (m, t0) => T.pauseAfter(vfs.getFile(m.path), t0),
   /** Slova sekvence v čase timeline – jen to, co v sestřihu opravdu zazní (střed slova uvnitř klipu).
    *  pending = média klipů, kterým přepis ještě chybí (titulky počkají). */
