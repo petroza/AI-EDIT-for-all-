@@ -118,7 +118,7 @@ function addTask(text) {
 const LABEL = {
   editor_status: 'Reading the project', transcribe_media: 'Transcribing speech', get_transcript: 'Reading the transcript',
   search_transcript: 'Searching the transcript', build_sequence_from_transcript: 'Building a new sequence', build_sequence: 'Building a new sequence', set_title: 'Setting the headline', reframe_sequence: 'Reframing for social media',
-  get_sequence: 'Reading the sequence', sequence_text: 'Checking the edit', open_sequence: 'Opening a sequence', add_captions: 'Adding captions',
+  get_sequence: 'Reading the sequence', sequence_text: 'Checking the edit', audit_sequence: 'Auditing the edit', open_sequence: 'Opening a sequence', add_captions: 'Adding captions',
   add_markers: 'Adding markers', undo: 'Undo', get_captions: 'Reading captions', set_captions: 'Correcting captions',
 };
 

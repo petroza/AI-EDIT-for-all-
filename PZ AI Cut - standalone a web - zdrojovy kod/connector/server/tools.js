@@ -56,6 +56,11 @@ const TOOLS = [
     inputSchema: S({ name: str('Sequence name or id') }),
   },
   {
+    name: 'audit_sequence',
+    description: 'Quality check of a finished edit: gaps/overlaps, A/V sync, very short shots, frame-by-frame check of clip edges (a frame of another camera), and whether any cut point lies inside speech. Run it after building a sequence and fix what it reports.',
+    inputSchema: S({ name: str('Sequence name or id (default: the open one)') }),
+  },
+  {
     name: 'open_sequence',
     description: 'Show a sequence in the timeline (make it active).',
     inputSchema: S({ name: str('Sequence name or id') }, ['name']),

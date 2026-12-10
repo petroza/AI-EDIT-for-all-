@@ -54,6 +54,10 @@
       "description": "What is said in a sequence"
     },
     {
+      "name": "audit_sequence",
+      "description": "Quality check of an edit"
+    },
+    {
       "name": "open_sequence",
       "description": "Show a sequence"
     },

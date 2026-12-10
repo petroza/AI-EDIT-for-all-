@@ -250,6 +250,78 @@ function createTools(ctx) {
       return `Sequence "${s.name}" ${s.width}×${s.height} ${s.fps} fps, ${fmt(seqDuration(s))} s, markers ${s.markers.length}, captions ${(s.captions || []).length}${s.title && s.title.text ? `, headline "${s.title.text}"` : ''}\n${rows.join('\n')}`;
     },
 
+    /** Kontrola hotového střihu podle metodiky (TESTOVACI-METODIKA.md): struktura, kraje klipů po snímcích, zvuk v bodech střihu, tempo. */
+    async audit_sequence(a) {
+      const s = seqOf(a && a.name), p = project(), L = [], bad = [];
+      const EPS = 1.5 / (s.fps || 25);
+      // 1) struktura: mezery, překryvy, vypnuté klipy, spárování obraz–zvuk
+      for (const kind of ['video', 'audio']) s.tracks[kind].forEach((tr, ti) => {
+        const cs = tr.clips.slice().sort((x, y) => x.start - y.start);
+        cs.forEach((c, i) => {
+          if (c.disabled) bad.push(`${kind[0].toUpperCase()}${ti + 1} clip at ${fmt(c.start)} s is disabled`);
+          if (clipEnd(c) - c.start < 1 / (s.fps || 25) - 1e-6) bad.push(`${kind[0].toUpperCase()}${ti + 1} clip at ${fmt(c.start)} s is shorter than one frame`);
+          const nx = cs[i + 1];
+          if (nx && nx.start - clipEnd(c) > EPS) bad.push(`${kind[0].toUpperCase()}${ti + 1} gap ${fmt(nx.start - clipEnd(c))} s at ${fmt(clipEnd(c))} s (${kind === 'video' ? 'black frames' : 'silence'})`);
+          if (nx && clipEnd(c) - nx.start > EPS) bad.push(`${kind[0].toUpperCase()}${ti + 1} overlap ${fmt(clipEnd(c) - nx.start)} s at ${fmt(nx.start)} s`);
+        });
+      });
+      const v1 = (s.tracks.video[0] ? s.tracks.video[0].clips : []).slice().sort((x, y) => x.start - y.start);
+      const a1 = (s.tracks.audio[0] ? s.tracks.audio[0].clips : []).slice().sort((x, y) => x.start - y.start);
+      if (v1.length && a1.length) {
+        const vEnd = clipEnd(v1[v1.length - 1]), aEnd = clipEnd(a1[a1.length - 1]);
+        if (Math.abs(vEnd - aEnd) > EPS) bad.push(`video ends at ${fmt(vEnd)} s but audio at ${fmt(aEnd)} s`);
+        for (const c of v1) {
+          const m = p.mediaById(c.mediaId); if (!m || !m.hasAudio) continue;
+          // synchronizace = stejné mapování čas sekvence → čas zdroje (start − in); okraj obrazu se smí o pár snímků lišit od zvuku
+          // (úklid krajů posune střih kamery jen v obraze), ale zvuk pod klipem musí existovat a mít stejné mapování
+          const off = c.start - c.in, dur = clipEnd(c) - c.start;
+          let cov = 0, wrong = false;
+          for (const x of a1) {
+            if (x.mediaId !== c.mediaId) continue;
+            const ov = Math.min(clipEnd(c), clipEnd(x)) - Math.max(c.start, x.start);
+            if (ov <= 0) continue;
+            if (Math.abs((x.start - x.in) - off) < EPS) cov += ov; else wrong = true;
+          }
+          if (cov < dur - 3 * EPS) bad.push(wrong ? `A/V out of sync under the video clip at ${fmt(c.start)} s` : `video clip at ${fmt(c.start)} s has no audio on A1`);
+        }
+      }
+      // 2) skutečné střihy = místa, kde klip nenavazuje na předchozí ve zdroji (navazující kusy po reframe/rozdělení nejsou střih)
+      const cuts = [];
+      v1.forEach((c, i) => { const pv = v1[i - 1]; if (!pv || pv.mediaId !== c.mediaId || Math.abs(pv.out - c.in) > EPS) cuts.push({ i, c }); });
+      const shots = [];
+      cuts.forEach((k, n) => { const end = n + 1 < cuts.length ? v1[cuts[n + 1].i - 1] : v1[v1.length - 1]; shots.push({ t: k.c.start, d: clipEnd(end) - k.c.start }); });
+      for (const sh of shots) if (sh.d < 0.7) bad.push(`very short shot ${fmt(sh.d)} s at ${fmt(sh.t)} s`);
+      // 3) kraje klipů po snímcích (cizí záběr na kraji)
+      let edges = [];
+      try { edges = await RF.verifyEdges(app(), s, (m) => fileOf(m)); } catch (e) { bad.push('frame-by-frame edge check failed: ' + (e && e.message || e)); }
+      for (const b of edges) bad.push(`clip ${b.clip} ${b.side === 'start' ? 'starts' : 'ends'} with ${b.frames} frame(s) of another camera at ${fmt(b.t)} s`);
+      // 4) zvuk v bodech střihu: konec a začátek klipu nesmí ležet v hlasité řeči (−9 dB vůči okolí)
+      let measured = 0, loud = 0;
+      const check = async (c, side) => {
+        const m = p.mediaById(c.mediaId); if (!m || !m.hasAudio) return;
+        const tt = side === 'in' ? c.in : c.out;
+        try {
+          const d = await T.speechDb(fileOf(m), tt); if (d === null) return;
+          measured++;
+          if (d > -9) { loud++; bad.push(`${side === 'in' ? 'start' : 'end'} of the clip at ${fmt(c.start)} s (source ${fmt(tt)} s) is inside speech (${Math.round(d)} dB re speech) – a word may be clipped`); }
+        } catch (e) { /* bez zvuku */ }
+      };
+      // slyšitelné střihy = hranice klipů na A1 (obraz se po úklidu krajů může od zvuku lišit o pár snímků)
+      const acuts = [];
+      a1.forEach((c, i) => { const pv = a1[i - 1]; if (!pv || pv.mediaId !== c.mediaId || Math.abs(pv.out - c.in) > EPS) acuts.push(i); });
+      for (let n = 0; n < acuts.length; n++) {
+        await check(a1[acuts[n]], 'in');
+        await check(n + 1 < acuts.length ? a1[acuts[n + 1] - 1] : a1[a1.length - 1], 'out');
+        ctx.progress(`checking cuts ${n + 1}/${acuts.length}`, (n + 1) / acuts.length);
+      }
+      ctx.progress('', 1);
+      const total = seqDuration(s), ds = shots.map((x) => x.d).sort((x, y) => x - y);
+      L.push(`Audit of "${s.name}": ${fmt(total)} s, ${cuts.length} cut(s), ${shots.length} shot(s)${ds.length ? `, shot length min ${fmt(ds[0])} / median ${fmt(ds[Math.floor(ds.length / 2)])} / max ${fmt(ds[ds.length - 1])} s` : ''}.`);
+      L.push(`Cut points measured in the audio: ${measured}, ${loud} inside speech.`);
+      L.push(bad.length ? `⚠ ${bad.length} issue(s):\n- ` + bad.join('\n- ') : '✔ No issues: structure, A/V sync, frame-by-frame clip edges and audio at the cut points are clean.');
+      return L.join('\n');
+    },
+
     async sequence_text(a) {
       const s = seqOf(a.name);
       const words = await seqWords(s);

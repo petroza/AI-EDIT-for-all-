@@ -489,8 +489,9 @@ async function cutBounds(file, t, a, b) {
   return { in: tin, out: tout, approx: true, inOk, outOk };
 }
 /** Hranice v řeči → nejbližší skutečná pauza (≥ 60 ms, 15 dB pod řečí) do ±0,4 s, ale jen když mezi ní a původním bodem
- *  podle přepisu neleží žádné celé slovo (jinak by střih slovo přidal/ubral) – pak se hranice jen posune na čistou mezeru
- *  místo uprostřed slova. Vrací nový čas, nebo null (pauza není / posun by změnil slova). dir: −1 začátek, +1 konec. */
+ *  podle přepisu neleží žádné celé slovo (střih slovo nepřidá ani neubere) – hranice se posune na čistou mezeru místo
+ *  uprostřed slova. Vrací nový čas, nebo null (pauza není / posun by změnil slova). dir: −1 začátek, +1 konec.
+ *  Zkoušeno i „doříct“ za nejbližší pauzu (až 4 slova navíc): přidávalo začátky dalších vět („Pak jsem“, „Aby“) – zamítnuto. */
 async function snapPause(file, t, t0, dir) {
   const R = 0.4, x0 = Math.max(0, t0 - R - 1), x = await audio16k(file, x0, t0 + R + 1);
   const thr = (await speechLevel(file, Math.max(0, t0 - 4), t0 + 4)) * Math.pow(10, -15 / 20);
@@ -510,15 +511,17 @@ async function snapPause(file, t, t0, dir) {
   }
   return null;
 }
-async function midSpeech(file, t0) {
+/** Hlasitost 30ms okna v bodě t0 v dB vůči řeči v okolí ±1,5 s (horní kvartil 20ms oken); null = nelze změřit. 0 dB = plná řeč. */
+async function speechDb(file, t0) {
   const x0 = Math.max(0, t0 - 1.5), x = await audio16k(file, x0, t0 + 1.5);
   const v = [];
   for (let u = x0 + 0.02; u < t0 + 1.5; u += 0.02) { const r = rmsWin(x, x0, u, 0.03); if (r !== null) v.push(r); }
-  if (v.length < 20) return false;
+  if (v.length < 20) return null;
   v.sort((p, q) => p - q);
   const ref = v[Math.floor(v.length * 0.75)], here = rmsWin(x, x0, t0, 0.03);
-  return here !== null && ref > 0 && here > ref * Math.pow(10, -9 / 20);
+  return here !== null && ref > 0 ? 20 * Math.log10((here + 1e-9) / ref) : null;
 }
+async function midSpeech(file, t0) { const d = await speechDb(file, t0); return d !== null && d > -9; }
 /* Začátek a konec se počítají každý zvlášť (práh z 8 s řeči za začátkem / před koncem), takže začátek věty vyjde stejně,
  * ať je vybraná sama nebo s dalšími – podle toho titulky poznají, že hranice klipu je hranice věty (clipCaptionWords).
  * Okno je nesymetrické: začátek věty hledáme spíš dřív, konec spíš později – raději kousek pauzy navíc než useknuté slovo
@@ -1096,4 +1099,4 @@ function edgeWord(W, x, x0, thr, u, isIn) {
   return -1;
 }
 
-module.exports = { pauseAfter, setDesktop, prefetch, prefetchState, onPrefetch, modelStored, transcribeRange, hallucinated, dropHallucinations, edgeIn, edgeOut, clipCaptionWords, findHoles, levelOf, dropEdgeFragments, matchSpan, applyFixes, clipWords, pauseNear, tightenIn, tightenOut, speechAlign, speechLevel, rmsWin, partialForMedia, savedPartial, stop, isStopped, contentId, transcribe, cutBounds, forMedia, loadForMedia, textOf, sentences, MODELS, LANGS, audio16k, device };
+module.exports = { pauseAfter, setDesktop, prefetch, prefetchState, onPrefetch, modelStored, transcribeRange, hallucinated, dropHallucinations, edgeIn, edgeOut, clipCaptionWords, findHoles, levelOf, dropEdgeFragments, matchSpan, applyFixes, clipWords, pauseNear, tightenIn, tightenOut, speechAlign, speechLevel, rmsWin, partialForMedia, savedPartial, stop, isStopped, contentId, transcribe, cutBounds, speechDb, forMedia, loadForMedia, textOf, sentences, MODELS, LANGS, audio16k, device };
