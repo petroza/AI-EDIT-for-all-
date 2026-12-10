@@ -1,5 +1,5 @@
 'use strict';
-/* Sestaví a nasadí webovou verzi na Cloudflare Pages (https://pz-ai-cut.pages.dev – v adrese není jméno účtu).
+/* Sestaví a nasadí webovou verzi na Cloudflare Pages (https://tncut.pages.dev – v adrese není jméno účtu).
  * Přístup bere z web/.env (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN) – soubor je v .gitignore.
  * Spuštění: node web/deploy.js */
 const fs = require('fs');

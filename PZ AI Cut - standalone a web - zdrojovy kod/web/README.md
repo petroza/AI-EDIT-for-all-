@@ -1,6 +1,6 @@
 # PZ AI Cut Web
 
-Webová verze střižny PZ AI Cut: https://pz-ai-cut.pages.dev (Google Chrome / Edge na počítači).
+Webová verze střižny PZ AI Cut: https://tncut.pages.dev (Google Chrome / Edge na počítači).
 
 - **Nic se neinstaluje a nic neopouští počítač.** Stránka je jen program; videa se čtou přímo z disku uživatele
   (File System Access API), projekty se ukládají do souborů `.pzcut` tam, kam si je uživatel uloží.
@@ -17,8 +17,8 @@ Webová verze střižny PZ AI Cut: https://pz-ai-cut.pages.dev (Google Chrome / 
   2. Claude Desktop, když firma blokuje rozšíření – plugin `pz-ai-cut-plugin.zip` (Customize → Plugins → Add →
      Upload plugin). Obsahuje stejný .mcpb + skill s postupem. Místní server z pluginu běží jen v **Cowork** a v záložce
      Code, ne v obyčejném chatu (dokumentace Anthropic). Ověřeno v Claude Code (`--plugin-dir`), Cowork neověřen.
-  3. Codex (ChatGPT) – jeden příkaz: Windows `irm https://pz-ai-cut.pages.dev/codex/install.ps1 | iex`,
-     Mac `curl -fsSL https://pz-ai-cut.pages.dev/codex/install.sh | sh`. Stáhne konektor do `~/.pz-ai-cut` a zapíše
+  3. Codex (ChatGPT) – jeden příkaz: Windows `irm https://tncut.pages.dev/codex/install.ps1 | iex`,
+     Mac `curl -fsSL https://tncut.pages.dev/codex/install.sh | sh`. Stáhne konektor do `~/.pz-ai-cut` a zapíše
      `[mcp_servers.pz-ai-cut]` do `~/.codex/config.toml` (záloha `.bak-pz-ai-cut`). Node: systémový, jinak ten
      z aplikace Codex (`start.cmd` / `start.sh`). Ověřeno na Windows se skutečným Codexem; Mac neověřen.
   Claude i Codex můžou být připojené naráz (porty 7895–7904, až 10 klientů naráz – Claude Desktop, relace Claude Code, Codex). Je-li střižna otevřená ve víc kartách, úkoly jdou do
@@ -116,7 +116,7 @@ node test/mcp-client.js '[{"name":"editor_status"}]'   # test konektoru jako Cla
 ```
 
 ## Jak změřit přepis na redakčním notebooku (bez instalace)
-1. Na notebooku otevři v Chrome https://pz-ai-cut.pages.dev, importuj libovolný 5min rozhovor (Soubor → Importovat).
+1. Na notebooku otevři v Chrome https://tncut.pages.dev, importuj libovolný 5min rozhovor (Soubor → Importovat).
 2. Přepis se spustí sám; v záložce Přepis sleduj „Stahuji…“, „Připravuji… m:ss“ a „Přepisuji řeč… % · zbývá asi N min“.
 3. Po dokončení: čas přepisu 5 min × 5,6 = odhad pro 28min rozhovor (pravidlo kola 3: Přesné jako výchozí jen do 14 min).
 4. Pro srovnání Přepis ≡ → Přesnost přepisu → druhá volba a pravý klik na klip → Přepsat znovu…; obě doby zapiš do team/log.md.

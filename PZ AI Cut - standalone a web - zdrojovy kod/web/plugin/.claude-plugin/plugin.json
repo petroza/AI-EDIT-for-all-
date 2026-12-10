@@ -1,9 +1,9 @@
 {
   "name": "pz-ai-cut",
   "version": "1.4.0",
-  "description": "Edit video in PZ AI Cut (web editor in Chrome, https://pz-ai-cut.pages.dev) with Claude. Media stays on your computer – Claude only receives the transcript text.",
+  "description": "Edit video in PZ AI Cut (web editor in Chrome, https://tncut.pages.dev) with Claude. Media stays on your computer – Claude only receives the transcript text.",
   "author": { "name": "PZ" },
-  "homepage": "https://pz-ai-cut.pages.dev",
+  "homepage": "https://tncut.pages.dev",
   "keywords": ["video", "editing", "transcript", "captions"],
   "mcpServers": "./pz-ai-cut.mcpb"
 }

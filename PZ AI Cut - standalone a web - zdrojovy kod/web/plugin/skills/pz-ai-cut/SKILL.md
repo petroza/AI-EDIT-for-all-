@@ -1,11 +1,11 @@
 ---
 name: pz-ai-cut
-description: Edit video in the PZ AI Cut web editor open in the user's Chrome (https://pz-ai-cut.pages.dev) – content-based edits from the transcript, teasers, short versions, social formats 9:16 / 4:5 / 1:1, captions. Use whenever the user wants to cut, transcribe or caption video in PZ AI Cut, or says "Pracuj z panelu PZ AI Cut" / "Work from the PZ AI Cut panel".
+description: Edit video in the PZ AI Cut web editor open in the user's Chrome (https://tncut.pages.dev) – content-based edits from the transcript, teasers, short versions, social formats 9:16 / 4:5 / 1:1, captions. Use whenever the user wants to cut, transcribe or caption video in PZ AI Cut, or says "Pracuj z panelu PZ AI Cut" / "Work from the PZ AI Cut panel".
 ---
 
 # PZ AI Cut
 
-The pz-ai-cut tools (MCP server from this plugin) control the editor open in Chrome on this computer. If a tool says the page is not open, ask the user to open https://pz-ai-cut.pages.dev in Chrome and click Allow when Chrome asks about devices on the local network.
+The pz-ai-cut tools (MCP server from this plugin) control the editor open in Chrome on this computer. If a tool says the page is not open, ask the user to open https://tncut.pages.dev in Chrome and click Allow when Chrome asks about devices on the local network.
 
 PZ AI Cut is a web video editor (Premiere-like) open in the user's Chrome; these tools edit inside it. Media never leaves the user's computer – you only see text.
 Workflow: editor_status → transcribe_media (local, cached) → read the transcript (get_transcript / search_transcript; for long ones read selectively) → choose sentences → build_sequence_from_transcript (always a NEW sequence) → sequence_text to check → summarise for the user (sentence ids, duration). To get the same edit in other social formats use reframe_sequence (it follows the speaker's face). For social formats (9:16, 4:5, 1:1) you can add a short headline at the top with set_title (suggest one when the user asks for a social video; it must stay faithful to what is said). Captions only when the edit is final (add_captions); then read them (get_captions) and fix obvious speech-recognition errors (set_captions) – the transcript is automatic and makes mistakes in names and short words. Export is done by the user (File → Export Media) – tell them.

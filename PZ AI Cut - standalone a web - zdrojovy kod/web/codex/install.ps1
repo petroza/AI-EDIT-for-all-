@@ -1,8 +1,8 @@
 # PZ AI Cut – připojení Codexu (Windows). Spuštění v PowerShellu:
-#   irm https://pz-ai-cut.pages.dev/codex/install.ps1 | iex
+#   irm https://tncut.pages.dev/codex/install.ps1 | iex
 # Stáhne konektor do %USERPROFILE%\.pz-ai-cut a zapíše ho do nastavení Codexu (~/.codex/config.toml, se zálohou).
 $ErrorActionPreference = 'Stop'
-$base = 'https://pz-ai-cut.pages.dev/codex'
+$base = 'https://tncut.pages.dev/codex'
 $dir = Join-Path $env:USERPROFILE '.pz-ai-cut'
 New-Item -ItemType Directory -Force -Path (Join-Path $dir 'server') | Out-Null
 foreach ($f in 'server/index.js', 'server/tools.js', 'start.cmd') {
@@ -26,7 +26,7 @@ if (Test-Path $cfg) {
 $start = Join-Path $dir 'start.cmd'
 $block = @"
 
-# PZ AI Cut (https://pz-ai-cut.pages.dev) - connector to the editor in Chrome
+# PZ AI Cut (https://tncut.pages.dev) - connector to the editor in Chrome
 [mcp_servers.pz-ai-cut]
 command = 'cmd.exe'
 args = ['/d', '/s', '/c', 'call', '$start']

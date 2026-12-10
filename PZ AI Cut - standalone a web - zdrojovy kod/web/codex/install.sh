@@ -1,9 +1,9 @@
 #!/bin/sh
 # PZ AI Cut – připojení Codexu (macOS). Spuštění v Terminálu:
-#   curl -fsSL https://pz-ai-cut.pages.dev/codex/install.sh | sh
+#   curl -fsSL https://tncut.pages.dev/codex/install.sh | sh
 # Stáhne konektor do ~/.pz-ai-cut a zapíše ho do nastavení Codexu (~/.codex/config.toml, se zálohou).
 set -e
-BASE="https://pz-ai-cut.pages.dev/codex"
+BASE="https://tncut.pages.dev/codex"
 DIR="$HOME/.pz-ai-cut"
 mkdir -p "$DIR/server"
 for f in server/index.js server/tools.js start.sh; do curl -fsSL "$BASE/$f" -o "$DIR/$f"; done
@@ -17,7 +17,7 @@ if [ -f "$CFG" ]; then
 fi
 cat >> "$CFG" <<TOML
 
-# PZ AI Cut (https://pz-ai-cut.pages.dev) - connector to the editor in Chrome
+# PZ AI Cut (https://tncut.pages.dev) - connector to the editor in Chrome
 [mcp_servers.pz-ai-cut]
 command = "/bin/sh"
 args = ["$DIR/start.sh"]

@@ -11,11 +11,12 @@
 const http = require('http');
 const { TOOLS, INSTRUCTIONS } = require('./tools');
 
-const VERSION = '1.4.3';
+const VERSION = '1.4.4';
 // 10 portů: Claude Desktop běží i ve 2 instancích (chat + agent), k tomu každá relace Claude Code a Codex – 3 nestačily
 const PORTS = [7895, 7896, 7897, 7898, 7899, 7900, 7901, 7902, 7903, 7904];
 const ORIGINS_ALL = [
-  'https://pz-ai-cut.pages.dev',
+  'https://tncut.pages.dev', // od 1.4.4 hlavní adresa
+  'https://pz-ai-cut.pages.dev', // původní adresa (běží dál)
   'http://127.0.0.1:8791', 'http://localhost:8791',
 ];
 // testy (test/connector-pin.js): jen vybrané adresy, aby se do testu nepřipojila otevřená karta uživatele
