@@ -76,7 +76,7 @@ const ctx = {
   quality: () => qualityNow(),
   waitTask(ms) {
     S.lastWait = Date.now();
-    if (S.tasks.length) { const t = S.tasks.shift(); addLog('info', 'AI took the task'); syncListening(); emit(); return Promise.resolve(t); }
+    if (S.tasks.length) { const t = S.tasks.shift(); taken(t); addLog('info', 'AI took the task'); syncListening(); emit(); return Promise.resolve(t); }
     return new Promise((res) => {
       const w = { res };
       w.timer = setTimeout(() => { const i = taskWaiters.indexOf(w); if (i >= 0) taskWaiters.splice(i, 1); syncListening(); res(null); }, ms);
@@ -84,16 +84,32 @@ const ctx = {
       syncListening();
     });
   },
-  report(a) { addLog(a.error ? 'err' : a.done ? 'ok' : 'info', a.message); },
+  report(a) {
+    if ((a.done || a.error) && S.working && (!a.id || a.id === S.working.id)) S.working = null;
+    addLog(a.error ? 'err' : a.done ? 'ok' : 'info', a.message);
+  },
 };
+/* Víc zadání odeslaných omylem (Petr 10. 12.): stejné zadání, které už čeká nebo na kterém AI právě pracuje, se nepřidá
+ * podruhé; čekající zadání panel ukazuje a dají se zrušit (__pzAI.removeTask). AI je dostává po jednom – v zadání vidí,
+ * kolik dalších čeká (waiting). */
+const normTask = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+function taken(t) { t.waiting = S.tasks.length; S.working = { id: t.id, text: t.text, at: Date.now() }; }
 const tools = createTools(ctx);
 
 function addTask(text) {
   const t = { id: 't' + (++taskSeq), text: String(text).trim(), seconds: 0, at: Date.now() };
   if (!t.text) return null;
+  const n = normTask(t.text);
+  // AI na stejném zadání pracuje (nejdéle 30 min – pak už jde spíš o nový pokus) nebo stejné zadání ještě čeká
+  const busySame = S.working && normTask(S.working.text) === n && Date.now() - S.working.at < 30 * 60000;
+  if (busySame || S.tasks.some((x) => normTask(x.text) === n)) {
+    addLog('info', busySame ? 'The AI is already working on this task – not sent again' : 'The same task is already waiting – not sent again');
+    emit();
+    return { dup: true, working: !!busySame };
+  }
   addLog('task', t.text);
   const w = taskWaiters.shift();
-  if (w) { clearTimeout(w.timer); w.res(t); addLog('info', 'AI took the task'); syncListening(); } else S.tasks.push(t);
+  if (w) { clearTimeout(w.timer); taken(t); w.res(t); addLog('info', 'AI took the task'); syncListening(); } else S.tasks.push(t);
   claimTab();
   emit();
   return t;
@@ -203,7 +219,8 @@ window.__pzAI = {
   get state() { return S; },
   on(f) { listeners.add(f); f(S); return () => listeners.delete(f); },
   addTask,
-  clearTasks() { if (S.tasks.length) { S.tasks.length = 0; addLog('info', 'Waiting tasks cleared (new project)'); } emit(); },
+  clearTasks() { if (S.tasks.length) { S.tasks.length = 0; addLog('info', 'Waiting tasks cleared (new project)'); } S.working = null; emit(); },
+  removeTask(id) { const i = S.tasks.findIndex((x) => x.id === id); if (i < 0) return false; S.tasks.splice(i, 1); addLog('info', 'Waiting task cancelled'); syncListening(); emit(); return true; },
   engine: () => T.device().then((d) => d.dev), // 'wasm' (procesor) | 'webgpu' (grafika) – na čem běží přepis
   setQuality(q) { if (q === 'accurate' && weakPc()) q = 'standard'; S.quality = q; try { localStorage.setItem('pzAsrQuality2', q); } catch (e) { /* bez úložiště */ } emit(); asrEmit(null); },
   retry() { misses = 0; if (kick) kick(); },

@@ -142,13 +142,50 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     var fc = $('fmtChips'); fc.innerHTML = '';
     FMT.forEach(function (f) {
       var s = 18 / Math.max(f.w, f.hh);
-      fc.appendChild(h('button', { class: 'fmt' + (preset.fmt === f.v ? ' on' : ''), onclick: function () { preset.fmt = f.v; store.set('pzPresetFmt', f.v); renderPresets(); } }, [
+      fc.appendChild(h('button', { class: 'fmt' + (preset.fmt === f.v ? ' on' : ''), title: f.v ? L('Click = a new sequence in this format right away (from the open sequence, no AI). With a task typed in, the format is only added to the task.', 'Klik = hned nová sekvence v tomto formátu (z otevřené sekvence, bez AI). Když je napsané zadání, formát se jen připíše k němu.') : '',
+        onclick: function () {
+          preset.fmt = f.v; store.set('pzPresetFmt', f.v); renderPresets();
+          // Petr 10. 12.: „když stisknu tohle tlačítko, ať se to hned přepracuje do nové sekvence v požadovaném formátu a už
+          // nemusím psát prompt“ – s prázdným zadáním převod hned (lokálně, jako Sekvence → Auto Reframe), jinak jen předvolba
+          if (f.v && !$('task').value.trim()) convertNow(f);
+        } }, [
         h('span', { class: 'shape' }, [h('i', { style: 'width:' + Math.round(f.w * s) + 'px;height:' + Math.round(f.hh * s) + 'px' })]),
         h('div', {}, [h('b', { text: CS && f.cs ? f.cs : f.en }), h('span', { text: CS ? f.sub.cs : f.sub.en })]),
       ]));
     });
     var sfx = presetSuffix();
     $('adds').textContent = sfx ? L('Added to the task: ', 'Přidá se k zadání: ') + sfx : '';
+  }
+
+  /* Okamžitý převod otevřené sekvence do formátu (bez AI): nová sekvence, původní zůstává. */
+  var DIMS = { '9:16': [9, 16, 1080, 1920], '4:5': [4, 5, 1080, 1350], '1:1': [1, 1, 1080, 1080], '16:9': [16, 9, 1920, 1080] };
+  var converting = false;
+  function fmtMsg(text, kind) { var el = $('fmtStatus'); if (!el) return; el.textContent = text || ''; el.className = 'fmtStatus' + (kind ? ' ' + kind : ''); }
+  function convertNow(f) {
+    var T = parent.TN, D = DIMS[f.v];
+    if (!T || !T.app || !D || !parent.__pzReframe) return;
+    if (converting) { fmtMsg(L('Still converting – wait a moment.', 'Ještě převádím – chvilku strpení.'), 'warn'); return; }
+    var s = T.app.seq && T.app.seq();
+    if (!s) { fmtMsg(L('Open a sequence first – the format applies to the sequence in the Program monitor.', 'Nejdřív otevři sekvenci – formát se použije na sekvenci v Programu.'), 'warn'); return; }
+    var has = ['video', 'audio'].some(function (k) { return (s.tracks[k] || []).some(function (t) { return t.clips.length; }); });
+    if (!has) { fmtMsg(L('The open sequence is empty.', 'Otevřená sekvence je prázdná.'), 'warn'); return; }
+    var r0 = s.width / s.height, r1 = D[0] / D[1];
+    if (Math.abs(r0 - r1) < 0.02) { fmtMsg(L('„' + s.name + '“ already is ' + f.v + '.', '„' + s.name + '“ už je ' + f.v + '.'), 'warn'); return; }
+    if (r0 < r1) {
+      fmtMsg(L('„' + s.name + '“ is narrower (' + s.width + '×' + s.height + ') – ' + f.v + ' can only be made from a wider sequence. Open the original sequence and click again.',
+        '„' + s.name + '“ je užší (' + s.width + '×' + s.height + ') – ' + f.v + ' jde udělat jen ze širší sekvence. Otevři původní sekvenci a klikni znovu.'), 'warn');
+      return;
+    }
+    converting = true;
+    fmtMsg(L('Converting „' + s.name + '“ to ' + f.v + ' (following faces)…', 'Převádím „' + s.name + '“ na ' + f.v + ' (výřez podle obličejů)…'));
+    Promise.resolve().then(function () { return parent.__pzReframe(s, D[0], D[1], D[2], D[3]); }).then(function (r) {
+      converting = false;
+      fmtMsg(L('Done: new sequence „' + r.name + '“ (' + D[2] + '×' + D[3] + '), the original stays. Check the framing: Sequence → Auto Reframe → Check Framing per Shot.',
+        'Hotovo: nová sekvence „' + r.name + '“ (' + D[2] + '×' + D[3] + '), původní zůstává. Výřez zkontroluješ v Sekvence → Auto Reframe → Kontrola výřezu po záběrech.'), 'ok');
+    }, function (e) {
+      converting = false;
+      fmtMsg((CS ? 'Převod se nepovedl: ' : 'Conversion failed: ') + (e && e.message || e), 'err');
+    });
   }
 
   var QUICK = [
@@ -196,7 +233,9 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
       h('div', { class: 'ttl', text: L('Length', 'Stopáž') }), h('div', { class: 'chips', id: 'durChips' }),
       h('div', { class: 'ttl', text: L('Format for social media', 'Formát pro sítě') }), h('div', { class: 'fmts', id: 'fmtChips' }),
       h('div', { class: 'adds', id: 'adds' }),
+      h('div', { class: 'fmtStatus', id: 'fmtStatus' }),
     ]));
+    pane.appendChild(h('div', { class: 'queue hidden', id: 'queue' }));
     pane.appendChild(h('div', { class: 'aiNow', id: 'aiNow' }, [h('span', { class: 'ndot', id: 'aiNowDot' }), h('span', { id: 'aiNowText', class: 'grow' })]));
     pane.appendChild(h('div', { class: 'row' }, [h('button', { class: 'btn primary grow', id: 'send', text: L('Send to AI', 'Poslat AI') })]));
     pane.appendChild(h('div', { class: 'hint warn hidden', id: 'sendWarn' }, [h('div', { id: 'sendWarnText' }), h('div', { class: 'row hidden', id: 'sendWarnAct', style: 'margin-top:6px' }, [
@@ -293,10 +332,33 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
   function fmtTime(t) { var d = new Date(t); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   var STATIC = {
     'AI took the task': 'AI si zadání převzala',
+    'The AI is already working on this task – not sent again': 'Na tomhle zadání AI už pracuje – podruhé se neposlalo',
+    'The same task is already waiting – not sent again': 'Stejné zadání už čeká – podruhé se neposlalo',
+    'Waiting task cancelled': 'Čekající zadání zrušeno',
     'Claude Desktop connected': 'Claude Desktop připojen', 'Claude connected': 'Claude připojen', 'Codex connected': 'Codex připojen',
     'Claude disconnected': 'Claude odpojen', 'Codex disconnected': 'Codex odpojen', 'Claude Desktop disconnected': 'Claude Desktop odpojen',
   };
+  // čekající zadání (víc odeslaných najednou / omylem): AI je udělá po jednom, každé jde zrušit
+  function renderQueue(S) {
+    var q = $('queue');
+    if (!q) return;
+    var list = S.tasks || [];
+    q.classList.toggle('hidden', !list.length);
+    q.innerHTML = '';
+    if (!list.length) return;
+    q.appendChild(h('div', { class: 'qh', text: L('Waiting for the AI (' + list.length + ')', 'Čeká na AI (' + list.length + ')') + (S.working ? L(' – after the current task', ' – až po rozdělaném') : '') }));
+    list.forEach(function (t, i) {
+      var txt = t.text.split('\n')[0];
+      q.appendChild(h('div', { class: 'qi' }, [
+        h('span', { class: 'qn', text: (i + 1) + '.' }),
+        h('span', { class: 'qt', text: txt.length > 110 ? txt.slice(0, 107) + '…' : txt, title: t.text }),
+        h('button', { class: 'qx', text: '✕', title: L('Cancel this task', 'Zrušit toto zadání'), onclick: function () { if (AI && AI.removeTask) AI.removeTask(t.id); } }),
+      ]));
+    });
+    if (list.length > 1) q.appendChild(h('div', { class: 'qnote', text: L('The AI does them one by one. Sent by mistake? Cancel it with ✕.', 'AI je udělá postupně, jedno po druhém. Omylem odeslané zruš ✕.') }));
+  }
   function render(S) {
+    renderQueue(S);
     var on = S.state === 'connected';
     var who = (S.clients && S.clients.length) ? S.clients.join(' + ') : 'AI';
     var many = S.clients && S.clients.length > 1;
@@ -360,15 +422,25 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
   renderSetup();
   renderPresets();
   startRes();
+  var sendLock = 0;
   $('send').onclick = function () {
     var text = $('task').value.trim();
     if (!text) { $('task').focus(); return; }
+    // dvojklik / Ctrl+Enter dvakrát rychle za sebou = jedno zadání
+    if (Date.now() < sendLock) return;
+    sendLock = Date.now() + 1500;
     var sfx = presetSuffix();
     if (sfx) text += '\n' + sfx;
     var st = AI && AI.state, conn = !!st && st.state === 'connected', ready = !!st && st.listening;
     var ever = false; try { ever = localStorage.getItem('pzEverConnected') === '1'; } catch (e) { /* bez úložiště */ }
     var codex = codexOnly(st);
-    if (AI) AI.addTask(text);
+    var added = AI ? AI.addTask(text) : null;
+    if (added && added.dup) {
+      showWarn(added.working ? L('The AI is already working on this exact task – it was not sent again.', 'Na přesně tomhle zadání AI už pracuje – podruhé se neposlalo.')
+        : L('The same task is already waiting – it was not sent again.', 'Stejné zadání už čeká – podruhé se neposlalo.'));
+      $('task').value = '';
+      return;
+    }
     // Nikdo zadání z panelu nebere (neběží konverzace „Pracuj z panelu…“) → otevřít Claude s připravenou větou, stačí Enter.
     // Bez připojení jen když tu konektor už někdy běžel (Claude Desktop je vypnutý – odkaz ho spustí a konektor se připojí).
     if (!ready && !codex && (conn || ever)) {
