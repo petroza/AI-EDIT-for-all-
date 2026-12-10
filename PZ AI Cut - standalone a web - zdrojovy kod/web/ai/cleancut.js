@@ -45,10 +45,11 @@ async function cleanGate(T, m, t, map, ranges) {
     for (const side of ['in', 'out']) {
       const idx = side === 'in' ? r.a : r.b;
       const B = await map.boundary(side === 'in' ? idx - 1 : idx);
-      if (B.ok) { res[side] = { j: idx, B }; continue; }
+      // opt patří ke straně i u čistého kraje: když druhý kraj po posunu zasáhne do tohoto, hledají se k němu náhradní picks (collide)
       const opt = (extra) => Object.assign({ lo: side === 'in' ? 0 : r.a, hi: side === 'in' ? r.b : W.length - 1, sentOf, allow: (j) => (side === 'in' ? !overlaps(r, j, r.b) : !overlaps(r, r.a, j)) }, extra);
+      if (B.ok) { res[side] = { j: idx, B, opt }; continue; }
       const near = await T.nearestClean(map, W, side, idx, opt({}));
-      res[side] = near ? { j: near.j, B: near.B, near } : { fail: true, B, opt };
+      res[side] = near ? { j: near.j, B: near.B, near, opt } : { fail: true, B, opt };
     }
     if (!res.in.fail && !res.out.fail && res.in.j > res.out.j) res.out = { fail: true, B: res.out.B, opt: res.out.opt, collide: true };
     if (res.in.fail || res.out.fail) {

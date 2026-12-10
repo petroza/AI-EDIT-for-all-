@@ -567,6 +567,10 @@ function pointsFor(x, x0, thr, P, needEnd, needStart, fps, minSil = CM.surePause
       if (!quietAt(x, x0, f, thr)) continue;
       if (minSil > PAUSE_W + 1e-9 && silenceAt(x, x0, f, thr) < minSil - 1e-9) { short = true; continue; }
       if (burstNear(x, x0, f, -dir, thr)) { burst = true; continue; }
+      // stejné měřítko jako cutCheck (ověření hotové sekvence): úroveň řeči okolo SAMOTNÉHO bodu, ne okolo středu mezery přepisu –
+      // web časy slov se mýlí o půl sekundy a jiná úroveň řeči posune práh (28min rozhovor: 3 body ze 310 měly ticho jen 45–145 ms)
+      const Lf = localLevel(x, x0, f - CM.ctx, f + CM.ctx);
+      if (measurable(Lf) && !cleanAt(x, x0, f, Lf.lvl * Math.pow(10, -15 / 20), minSil)) { short = true; continue; }
       return f;
     }
     return null;

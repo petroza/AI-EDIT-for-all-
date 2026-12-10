@@ -689,6 +689,16 @@ function seqWith(...ranges) {
       assert.strictEqual(CC.picksFor(tr, 0, 11), '[1,2,3]');
       assert.strictEqual(CC.picksFor(tr, 1, 9), '[{"id":1,"fromWord":1},2,{"id":3,"toWord":0}]');
     });
+    await t('brána: oba kraje se posunou proti sobě (v 28min záznamu pád „opt is not a function“) → odmítnuto s návrhem, bez výjimky', async () => {
+      // jediná čistá mezera je za slovem 6: rozsah 6–7 → začátek se posune na 7, konec na 6 → žádné slovo nezbývá
+      const sp = []; for (let i = 0; i < 12; i++) sp.push({ w: 'e' + i, d: 0.5, gap: i === 6 ? 0.4 : 0 });
+      const { t: tr, file } = mk(synth(sp));
+      const map = CT.cutMap(file, tr, 25);
+      const g = await CC.cleanGate(CT, { id: 'm1' }, tr, map, [{ a: 6, b: 7, id0: 1, id1: 1 }]);
+      assert.strictEqual(g.segments.length, 0);
+      assert.strictEqual(g.refused.length, 1, JSON.stringify(g));
+      assert.ok(/no words|replace picks/.test(g.refused[0]), g.refused[0]);
+    });
     await t('snapRawCut: bod v řeči se přichytí na pauzu do ±0,3 s, čistý zůstane, daleká pauza = unclean, ticho = unmeasured', async () => {
       const sp = []; for (let i = 0; i < 10; i++) sp.push({ w: 'd' + i, d: 0.6, gap: i === 3 ? 0.4 : 0 });
       const S = synth(sp), file = { pcm16k: S.pcm, name: 'syn' };
