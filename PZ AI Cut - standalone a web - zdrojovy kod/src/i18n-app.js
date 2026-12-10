@@ -9,7 +9,7 @@ const { tr } = require('./core/lang');
 let LANG = 'en';
 const ORIG = new WeakMap(); // uzel -> původní anglický text; prvek -> {atribut: původní}
 const ATTRS = ['title', 'placeholder'];
-const SKIP_SEL = '#out, textarea, .cl, .tname, .nm, .seq-tab span, .pz-seqname, kbd';
+const SKIP_SEL = '#out, textarea, .cl, .tname, .nm, .seq-tab span, .pz-seqname, kbd, .mi-key';
 const docs = new Set();
 let busy = false;
 

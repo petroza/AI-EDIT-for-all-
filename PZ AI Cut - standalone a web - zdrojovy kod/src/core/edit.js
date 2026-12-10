@@ -572,6 +572,48 @@ function applyTransitionAt(seq, at, type, dur, tracks, mediaDuration = () => Inf
   return out;
 }
 
+/**
+ * Meze délky přechodu obrazu uloženého na klipu (c[side], side = 'vIn' | 'vOut') pro tažení okraje v časové ose.
+ * mode: 'center' = prolínačka přes střih (vystředěná, tažení obou okrajů mění délku symetricky),
+ *       'right' = přechod začíná na začátku klipu (táhne se pravý okraj), 'left' = končí na konci klipu (táhne se levý okraj).
+ * partner = druhá půlka zatmívačky na střihu (mění se spolu s ní). min/max v sekundách, max respektuje materiál navíc (handles).
+ */
+function transitionLimits(seq, clipId, side, mediaDuration = () => Infinity) {
+  const f = findClip(seq, clipId);
+  if (!f || f.kind !== 'video') return null;
+  const c = f.clip, tr = c[side];
+  if (!tr) return null;
+  const T = seq.tracks.video[f.track], h = half(seq), fr = fd(seq);
+  const len = (x) => x.out - x.in;
+  const prev = side === 'vIn' ? T.clips.find((x) => x !== c && Math.abs(clipEnd(x) - c.start) < h) : null;
+  const next = side === 'vOut' ? T.clips.find((x) => x !== c && Math.abs(x.start - clipEnd(c)) < h) : null;
+  if (tr.type === 'cross') {
+    if (side === 'vIn' && prev && !tr.under) {
+      const max = Math.min(2 * Math.max(0, mediaDuration(prev.mediaId) - prev.out), 2 * c.in, len(prev), len(c));
+      return { mode: 'center', min: 2 * fr, max: Math.max(2 * fr, max), clip: c, side, partner: null };
+    }
+    return { mode: 'center', min: 2 * fr, max: Math.max(2 * fr, len(c)), clip: c, side, partner: null };
+  }
+  // zatmívačka přes střih = dvě půlky (levý vOut + pravý vIn stejného typu), obě se mění spolu
+  let partner = null, max = len(c);
+  if (prev && prev.vOut && prev.vOut.type === tr.type) { partner = { clip: prev, side: 'vOut' }; max = Math.min(len(prev), len(c)) / 2; }
+  if (next && next.vIn && next.vIn.type === tr.type) { partner = { clip: next, side: 'vIn' }; max = Math.min(len(next), len(c)) / 2; }
+  return { mode: side === 'vIn' ? 'right' : 'left', min: fr, max: Math.max(fr, max), clip: c, side, partner };
+}
+
+/** Nastaví délku přechodu (po snímcích, v mezích transitionLimits). Vrací skutečnou délku nebo null. */
+function setTransitionDur(seq, clipId, side, dur, mediaDuration = () => Infinity) {
+  const L = transitionLimits(seq, clipId, side, mediaDuration);
+  if (!L) return null;
+  let d = Math.round(dur * seq.fps) / seq.fps;
+  d = Math.min(L.max, Math.max(L.min, d));
+  d = Math.floor(d * seq.fps + 1e-6) / seq.fps;
+  d = Math.max(L.min, d);
+  L.clip[side].dur = d;
+  if (L.partner) L.partner.clip[L.partner.side].dur = d;
+  return d;
+}
+
 /** Nejvyšší viditelný klip na video stopách POD stopou ti v čase t (nebo null). */
 function topBelow(seq, ti, t) {
   for (let k = ti - 1; k >= 0; k--) {
@@ -718,5 +760,5 @@ module.exports = { cutOnTimeline, xfIn, xfOut, audioSpan, audioGainAt, relinkAV,
   fd, snapT, findClip, linked, splitClip, razor, clearRange, placeClip, shiftAfter, insertSpace, extractRange,
   liftRange, removeClips, rippleDeleteGap, editFromSource, moveClips, trimEdge, editPoints, prevEdit, nextEdit,
   rippleTrimToPlayhead, setLinked, addAudioFades, eachTrack, rollEdit, slipClip, clipsFrom,
-  applyTransitionAt, nearestEdit, removeTransitions, clipsTo, transcriptInsertPoint, uncaptionedRanges,
+  applyTransitionAt, transitionLimits, setTransitionDur, nearestEdit, removeTransitions, clipsTo, transcriptInsertPoint, uncaptionedRanges,
 };

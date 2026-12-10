@@ -18,6 +18,8 @@ function createTimeline(app) {
   let pps = 20;             // pixely na sekundu
   let lanes = [];           // [{type, ti, y, h}]
   let drag = null;
+  const TRANS_LABEL = { cross: 'Cross Dissolve', dipBlack: 'Dip to Black', dipWhite: 'Dip to White' };
+  const TN_DEC = () => (window.TN && window.TN.lang === 'cs' ? ',' : '.');
   let rafPending = false;
 
   const seq = () => app.seq();
@@ -126,7 +128,7 @@ function createTimeline(app) {
     const dur = app.seqDuration(s);
     const width = Math.max(area.clientWidth, xOf(dur + Math.max(30, dur * 0.3)));
     lanesEl.style.width = width + 'px';
-    lanesEl.style.height = (total - RULER_H) + 'px';
+    lanesEl.style.height = (total - RULER_H + 34) + 'px'; // rezerva dole: po odscrollování jsou vidět tlačítka +V / +A
     renderHeads(s);
     renderLanes(s, width);
     phEl.style.display = 'block';
@@ -229,8 +231,8 @@ function createTimeline(app) {
       inner += `<div class="thumbs" style="width:${Math.min(w - 2, 72)}px;background-image:url('${app.clipThumb ? app.clipThumb(c, m) : m.thumbUrl}')"></div>`;
     }
     const vis = c.kind === 'audio' && (app.view || {}).waves !== false && left + w > viewL && left < viewR;
-    if (m && m.missing) inner = `<span class="cl"><b class="offl">${window.TN && window.TN.lang === 'cs' ? 'Médium offline' : 'Media Offline'}</b> ${name}</span>`;
-    return { html: `<div class="clip ${c.kind}${sel}${c.disabled ? ' disabled' : ''}${m && m.missing ? ' offline' : ''}" data-id="${c.id}" style="left:${left}px;width:${w}px" title="${m && m.missing ? 'Media offline: ' + (m.path || '').replace(/"/g, '&quot;') : ''}">${inner}${vis ? '<canvas></canvas>' : ''}</div>`, vis };
+    if (!m || m.missing) inner = `<span class="cl"><b class="offl">${window.TN && window.TN.lang === 'cs' ? 'Médium offline' : 'Media Offline'}</b> ${name}</span>`;
+    return { html: `<div class="clip ${c.kind}${sel}${c.disabled ? ' disabled' : ''}${!m || m.missing ? ' offline' : ''}" data-id="${c.id}" style="left:${left}px;width:${w}px" title="${m && m.missing ? 'Media offline: ' + (m.path || '').replace(/"/g, '&quot;') : ''}">${inner}${vis ? '<canvas></canvas>' : ''}</div>`, vis };
   }
 
   function renderLanes(s, width) {
@@ -270,7 +272,7 @@ function createTimeline(app) {
             const x = tr.type === 'cross' ? xOf(c.start - tr.dur / 2) : side === 'vIn' ? xOf(c.start) : xOf(clipEnd(c) - tr.dur);
             const w = Math.max(6, xOf(tr.dur));
             const sel = app.transSel && app.transSel.clipId === c.id && app.transSel.side === side ? ' style-sel' : '';
-            h += `<div class="trans ${tr.type}${sel}" data-clip="${c.id}" data-side="${side}" style="left:${x}px;width:${w}px${sel ? ';outline:2px solid #f0b532' : ''}" title="${nm[tr.type]} · ${tr.dur.toFixed(2)} s">${w > 60 ? nm[tr.type] : ''}</div>`;
+            h += `<div class="trans ${tr.type}${sel}" data-clip="${c.id}" data-side="${side}" style="left:${x}px;width:${w}px${sel ? ';outline:2px solid #f0b532' : ''}" title="${nm[tr.type]} · ${tr.dur.toFixed(2)} s">${w > 60 ? nm[tr.type] : ''}${tr.type === 'cross' ? '<i class="te l" data-e="l"></i><i class="te r" data-e="r"></i>' : side === 'vIn' ? '<i class="te r" data-e="r"></i>' : '<i class="te l" data-e="l"></i>'}</div>`;
           }
         }
       }
@@ -441,6 +443,12 @@ function createTimeline(app) {
     if (trEl && app.tool === 'select') {
       app.transSel = { clipId: trEl.dataset.clip, side: trEl.dataset.side };
       app.sel.clear();
+      const edge = ev.target.closest('.te');
+      const lim = edge ? E.transitionLimits(s, trEl.dataset.clip, trEl.dataset.side, (id) => (app.project.mediaById(id) || {}).duration || Infinity) : null;
+      if (lim) { // tažení okraje přechodu = zkrátit / prodloužit (jako v Premiere)
+        drag = { type: 'trans', s, el: trEl, lim, clipId: trEl.dataset.clip, side: trEl.dataset.side, x0: ev.clientX, y0: ev.clientY, t0: t, moved: false, dur: lim.clip[trEl.dataset.side].dur, dur0: lim.clip[trEl.dataset.side].dur, edge: edge.dataset.e };
+        ev.preventDefault();
+      }
       render();
       return;
     }
@@ -581,6 +589,17 @@ function createTimeline(app) {
       area.scrollTop = Math.max(0, drag.st - (ev.clientY - drag.y0));
       return;
     }
+    if (drag.type === 'trans') {
+      const L = drag.lim, c = L.clip, te = tAt(ev.clientX);
+      const dt = te - drag.t0; // posun od místa chycení (okraj neskáče)
+      let d = L.mode === 'center' ? drag.dur0 + 2 * dt * (drag.edge === 'r' ? 1 : -1) : L.mode === 'right' ? drag.dur0 + dt : drag.dur0 - dt;
+      d = clamp(Math.round(d * s.fps) / s.fps, L.min, L.max);
+      drag.dur = d;
+      const x = L.mode === 'center' ? xOf(c.start - d / 2) : L.mode === 'right' ? xOf(c.start) : xOf(clipEnd(c) - d);
+      drag.el.style.left = x + 'px'; drag.el.style.width = Math.max(6, xOf(d)) + 'px';
+      app.status(`${TRANS_LABEL[L.clip[drag.side].type]} · ${timecode(d, s.fps)} (${d.toFixed(2).replace('.', TN_DEC())} s)${d >= L.max - 1e-6 ? ' · max' : ''}`);
+      return;
+    }
     if (drag.type === 'slip') {
       const c = drag.clip;
       let d = -(ev.clientX - drag.x0) / pps;
@@ -683,6 +702,15 @@ function createTimeline(app) {
     const s = d.s;
     if (d.type === 'ruler') { app.scrubEnd(); return; }
     if (d.type === 'hand') { lanesEl.classList.remove('grabbing'); return; }
+    if (d.type === 'trans') {
+      const cur = d.lim.clip[d.side] && d.lim.clip[d.side].dur;
+      if (d.moved && Math.abs(d.dur - cur) > 1e-6) {
+        const md = (id) => (app.project.mediaById(id) || {}).duration || Infinity;
+        app.edit('Change Transition Duration', () => { E.setTransitionDur(s, d.clipId, d.side, d.dur, md); });
+        app.status(TN_DEC() === ',' ? 'Délka přechodu změněna' : 'Transition duration changed');
+      } else render();
+      return;
+    }
     if (d.type === 'slip') {
       if (d.moved && Math.abs(d.d) > 1e-6) app.edit('Slip', () => E.slipClip(s, d.clip.id, d.d, { unlinked: d.alt || !app.linkedSel, mediaDuration: d.mediaDuration }));
       app.status('');

@@ -34,7 +34,7 @@ function createEffectsPanel(app) {
   const closed = new Set();
   let q = '';
 
-  pane.innerHTML = `<div class="fx-search"><input id="fxQ" type="search" autocomplete="off" spellcheck="false"></div><div id="fxList" class="fx-list" tabindex="0"></div><div id="fxHint" class="fx-hint"></div>`;
+  pane.innerHTML = `<div class="proj-search"><span class="si">${require('./icons').search || ''}</span><input id="fxQ" autocomplete="off" spellcheck="false"></div><div id="fxList" class="fx-list" tabindex="0"></div><div id="fxHint" class="fx-hint"></div>`;
   const qIn = pane.querySelector('#fxQ'), list = pane.querySelector('#fxList'), hint = pane.querySelector('#fxHint');
 
   function render() {

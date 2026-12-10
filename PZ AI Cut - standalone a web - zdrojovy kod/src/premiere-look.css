@@ -183,3 +183,8 @@
 .proj-crumb .seg.cur:hover { background: transparent; text-decoration: none; }
 .proj-crumb .seg.bin-drop { outline: 2px solid var(--ph-blue, #4a9eff); }
 .proj-crumb .sep { opacity: .5; }
+
+/* úchyty na okrajích přechodu v časové ose (tažení = zkrátit / prodloužit) */
+.trans .te { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; z-index: 4; }
+.trans .te.l { left: -1px; } .trans .te.r { right: -1px; }
+.trans .te:hover, .trans.style-sel .te { background: rgba(255,224,102,.55); }

@@ -403,11 +403,9 @@ ol.guide li span { color: #c9c9d2; }
 /* ===== kolo 2: záložka Titulky (design-2 §1) ===== */
 #projectPanel.show-cap .cap-pane { display: flex; }
 #projectPanel.show-cap .proj-path, #projectPanel.show-cap .proj-search, #projectPanel.show-cap #projList, #projectPanel.show-cap .proj-foot { display: none !important; }
-#projectPanel.show-fx .proj-path, #projectPanel.show-fx .proj-search, #projectPanel.show-fx #projList, #projectPanel.show-fx .proj-foot, #projectPanel.show-fx #projPf { display: none !important; }
+#projectPanel.show-fx .proj-path, #projectPanel.show-fx > .proj-search, #projectPanel.show-fx #projList, #projectPanel.show-fx .proj-foot, #projectPanel.show-fx #projPf { display: none !important; }
 .fx-pane { display: none; flex-direction: column; flex: 1; min-height: 0; }
 #projectPanel.show-fx .fx-pane { display: flex; }
-.fx-search { padding: 6px 8px; }
-.fx-search input { width: 100%; box-sizing: border-box; height: 26px; border-radius: 13px; padding: 0 10px; background: #1e1e1e; border: 1px solid #3a3a3a; color: #ddd; }
 .fx-list { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 6px; outline: none; }
 .fx-folder { display: flex; align-items: center; gap: 6px; padding: 5px 4px; cursor: pointer; color: #e6e6e6; font-weight: 600; border-radius: 3px; }
 .fx-folder:hover { background: #2c2c2c; }
@@ -595,3 +593,12 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):focus-visible, se
 /* modrý rámeček aktivního panelu vždy navrch – nic (záložky, hlavička) ho nesmí překrýt ani „ukousnout“ */
 .panel.focus { border-color: transparent; }
 .panel.focus::after { content: ''; position: absolute; inset: -1px; border: 1px solid var(--accent); pointer-events: none; z-index: 30; }
+
+/* ---- audit rozhraní 12/2026 ---- */
+:root { color-scheme: dark; }                                   /* tmavé posuvníky, zaškrtávátka, výběry */
+/* tlačítka +V / +A: dole pod stopami, lanesEl má rezervu, takže jdou odscrollovat nad posuvník zoomu */
+.proj-crumb::before { content: none !important; }               /* jedna šipka ↑ stačí (u souboru projektu) */
+.modal-box a { color: #8ab4ff; }
+.modal-box a:hover { color: #b4cdff; }
+.modal-box .row label { white-space: nowrap; width: 160px; }
+.clip .fx { font-size: 11px !important; color: #e3eef4 !important; background: rgba(0,0,0,.4) !important; }
