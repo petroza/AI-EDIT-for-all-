@@ -194,7 +194,6 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     { en: 'Short version', cs: 'Zkrácená verze', dur: '180', fmt: '', p: { en: 'Make a short version of the interview: the most interesting thoughts in the original order, the host\'s questions only where needed. Remove slips and repetitions.', cs: 'Udělej zkrácenou verzi rozhovoru: nejzajímavější myšlenky v původním pořadí, otázky moderátora jen tam, kde jsou potřeba. Vyhoď přeřeknutí a opakování.' } },
     { en: 'Captions', cs: 'Titulky', dur: '', fmt: '', keep: true, p: { en: 'Add captions to the active sequence (transcribe its media first if needed).', cs: 'Přidej titulky do aktivní sekvence (když chybí přepis, nejdřív ho udělej).' } },
     { en: 'All social formats', cs: 'Všechny formáty', dur: '', fmt: '', keep: true, p: { en: 'Make 9:16, 4:5 and 1:1 versions of the active sequence (reframe_sequence) with a short headline at the top.', cs: 'Z aktivní sekvence udělej verze 9:16, 4:5 a 1:1 (reframe_sequence) a dej na ně krátký nadpis nahoře.' } },
-    { en: 'Karaoke captions', cs: 'Karaoke titulky', dur: '', fmt: '', keep: true, p: { en: 'Add captions to the active sequence with the spoken word highlighted (add_captions highlight), then fix obvious recognition errors.', cs: 'Přidej do aktivní sekvence titulky se zvýrazněným vyslovovaným slovem (add_captions highlight) a oprav zjevné chyby rozpoznání.' } },
   ];
 
   /* ---------------- stavba panelu ---------------- */
