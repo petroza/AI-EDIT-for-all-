@@ -197,7 +197,7 @@ function createTools(ctx) {
         const wb = o.toWord != null ? Math.min(s.w1, s.w0 + o.toWord) : s.w1;
         if (wb < wa) { warnings.push(`#${o.id}: empty word range`); continue; }
         const last = ranges[ranges.length - 1];
-        if (last && last.b + 1 === wa) last.b = wb; else ranges.push({ a: wa, b: wb });
+        if (last && last.b + 1 === wa) { last.b = wb; last.id1 = s.id; } else ranges.push({ a: wa, b: wb, id0: s.id, id1: s.id });
       }
       for (const id of picked) {
         const s = byId.get(id), nx = byId.get(id + 1);
@@ -211,6 +211,9 @@ function createTools(ctx) {
         const b = await T.cutBounds(f, t, r.a, r.b);
         segments.push({ source: m.id, in: b.in, out: b.out });
         if (b.approx) approx = true;
+        // podle zvuku v hranici není pauza (souvislá řeč) – střih může useknout slovo: AI to musí vědět a vyměnit větu (v MCP verzi `edges`)
+        if (b.inOk === false) warnings.push(`⚠ #${r.id0}: no pause in the audio at the start of the clip (continuous speech) – the first word may be clipped; use a neighbouring sentence that starts after a pause`);
+        if (b.outOk === false) warnings.push(`⚠ #${r.id1}: no pause in the audio at the end of the clip (continuous speech) – the last word may be clipped; use a neighbouring sentence that ends before a pause`);
       }
       const res = await app().api.buildSequence({ name: a.name || 'AI edit', segments, audioFades: 2 / (m.fps || 25) });
       const fmtInfo = a.format && FORMATS[a.format] ? await setFormat(res.sequenceID, a.format) : await edgeShots(res.sequenceID);
