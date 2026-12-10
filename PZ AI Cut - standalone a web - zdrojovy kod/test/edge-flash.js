@@ -70,13 +70,16 @@ async function cdp(wsUrl) {
     const before = s.tracks.audio[0].clips.map((c) => ({ start: c.start, in: c.in, out: c.out }));
     const vbefore = s.tracks.video[0].clips.map((c) => ({ start: c.start, in: c.in, out: c.out }));
     window.__pzEdgeShots = auto;
+    const fileOf = (mm) => __pzDev.vfs.getFile(mm.path);
+    const vBefore = (await __pzDev.RF.verifyEdges(a, s, fileOf)).length; // kontrola snímek po snímku musí problém před úklidem VIDĚT
     const r = await __pzDev.RF.fixEdgeShots(a, s, (mm) => __pzDev.vfs.getFile(mm.path), () => {});
     // druhý běh (aplikace úklid spouští i sama po vložení) nesmí nic dalšího změnit
     const snap = JSON.stringify(s.tracks);
     const r2 = await __pzDev.RF.fixEdgeShots(a, s, (mm) => __pzDev.vfs.getFile(mm.path), () => {});
     const stable = JSON.stringify(s.tracks) === snap;
+    const vAfter = (await __pzDev.RF.verifyEdges(a, s, fileOf)).length;
     const M = require('../src/core/model');
-    return { before, vbefore, stable, merged2: r2.merged, merged: r.merged, video: s.tracks.video[0].clips.map((c) => ({ start: c.start, in: c.in, out: c.out, hold: M.holdOf(c), holdIn: M.holdInOf(c) })),
+    return { vBefore, vAfter, before, vbefore, stable, merged2: r2.merged, merged: r.merged, video: s.tracks.video[0].clips.map((c) => ({ start: c.start, in: c.in, out: c.out, hold: M.holdOf(c), holdIn: M.holdInOf(c) })),
       audio: s.tracks.audio[0].clips.map((c) => ({ start: c.start, in: c.in, out: c.out })) };
   `.replace("require('../src/core/model')", "({ holdOf: (c) => c && c.hold && Math.abs(c.hold.out - c.out) < 1e-6 ? c.hold.d : 0, holdInOf: (c) => c && c.holdIn && Math.abs(c.holdIn.in - c.in) < 1e-6 ? c.holdIn.d : 0 })"));
   c.close(); kill();
@@ -106,7 +109,9 @@ async function cdp(wsUrl) {
   console.log(audioOk ? '✔ zvuk beze změny' : '✘ zvuk se posunul');
   console.log(covered ? '✔ délka obrazu sedí se zvukem' : '✘ obraz a zvuk mají jinou délku');
   console.log(res.stable ? '✔ druhý běh úklidu nic nemění' : '✘ druhý běh úklidu sekvenci změnil (' + res.merged2 + ')');
-  const ok = !bad.length && audioOk && covered && res.stable;
+  console.log(res.vBefore >= 2 ? `✔ kontrola snímek po snímku před úklidem vidí ${res.vBefore} problémy` : '✘ kontrola snímek po snímku problém před úklidem nevidí');
+  console.log(res.vAfter === 0 ? '✔ kontrola snímek po snímku po úklidu: čisto' : `✘ kontrola po úklidu našla ${res.vAfter} problémů`);
+  const ok = !bad.length && audioOk && covered && res.stable && res.vBefore >= 2 && res.vAfter === 0;
   console.log(ok ? 'edge-flash: OK (žádný snímek cizího záběru)' : `edge-flash: CHYBA (${bad.length} cizích snímků)`);
   process.exit(ok ? 0 : 1);
 })().catch((e) => { console.error(e); kill(); process.exit(2); });

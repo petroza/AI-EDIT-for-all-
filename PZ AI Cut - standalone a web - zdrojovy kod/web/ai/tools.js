@@ -96,10 +96,17 @@ function createTools(ctx) {
 
   /** Bez převodu formátu: zbytky jiného záběru kamery na krajích klipů převezme soused (reframe to dělá sám). */
   async function edgeShots(seqId) {
+    // Čištění krajů + kontrola snímek po snímku; zbytek po kontrole = druhý průchod; výsledek vždy napsat (nikdy ticho)
     try {
-      const r = await RF.fixEdgeShots(app(), seqOf(seqId), (m) => fileOf(m), ctx.progress);
-      return r.merged ? `; ${r.merged} camera-cut leftover(s) at clip edges removed` : '';
-    } catch (e) { ctx.progress('', 1); return ''; }
+      const s = seqOf(seqId), f = (m) => fileOf(m);
+      let merged = (await RF.fixEdgeShots(app(), s, f, ctx.progress)).merged || 0;
+      let bad = await RF.verifyEdges(app(), s, f);
+      if (bad.length) { merged += (await RF.fixEdgeShots(app(), s, f, ctx.progress)).merged || 0; bad = await RF.verifyEdges(app(), s, f); }
+      ctx.progress('', 1);
+      const fixed = merged ? `; ${merged} camera-cut leftover(s) at clip edges removed` : '';
+      if (!bad.length) return fixed + '; frame-by-frame edge check: clean';
+      return fixed + '; ⚠ edge check: ' + bad.map((b) => `clip ${b.clip} ${b.side === 'start' ? 'starts' : 'ends'} with ${b.frames} frame(s) of another camera at ${fmt(b.t)} s`).join(', ');
+    } catch (e) { ctx.progress('', 1); return '; ⚠ edge check failed: ' + (e && e.message || e); }
   }
 
   // konec obsahu sekvence (poslední klip) – titulky za něj nesmí přesahovat, jinak se sekvence prodlouží o černou
@@ -215,7 +222,7 @@ function createTools(ctx) {
         capInfo = `, ${caps.length} captions`;
       }
       app().timeline.zoomFit();
-      return `Created sequence "${res.name}" – ${fmt(res.duration)} s, ${res.segments} cut(s)${a.format ? ', format ' + a.format + fmtInfo : ''}${capInfo}.`
+      return `Created sequence "${res.name}" – ${fmt(res.duration)} s, ${res.segments} cut(s)${a.format ? ', format ' + a.format : ''}${fmtInfo}${capInfo}.`
         + (warnings.length ? '\nWarnings:\n- ' + warnings.join('\n- ') : '')
         + (approx ? '\nNote: in the web version cut points come from phrase timings (about ±0.2 s). Ask the user to listen to each cut and nudge it if a word is clipped (drag the clip edge, or Q / W at the playhead).' : '');
     },
@@ -225,7 +232,7 @@ function createTools(ctx) {
       const res = await app().api.buildSequence({ name: a.name || 'AI edit', segments: segs });
       const fmtInfo = a.format && FORMATS[a.format] ? await setFormat(res.sequenceID, a.format) : await edgeShots(res.sequenceID);
       app().timeline.zoomFit();
-      return `Created sequence "${res.name}" – ${fmt(res.duration)} s${a.format ? ', format ' + a.format + fmtInfo : ''}.` + (res.warnings && res.warnings.length ? '\nWarnings: ' + res.warnings.join('; ') : '');
+      return `Created sequence "${res.name}" – ${fmt(res.duration)} s${a.format ? ', format ' + a.format : ''}${fmtInfo}.` + (res.warnings && res.warnings.length ? '\nWarnings: ' + res.warnings.join('; ') : '');
     },
 
     async get_sequence(a) {

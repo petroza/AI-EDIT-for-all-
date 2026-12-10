@@ -338,6 +338,13 @@ async function edgeFragments(plan, seq) {
     return grayOf(await grab(e.src, t, cv.get(e.ah)), SW, SH);
   };
   const same = async (e, a, b) => meanDiff(await thumb(e, a), await thumb(e, b)) <= 16;
+  // klidný záběr (celek se sedícími lidmi): kousek [t, t+d] se skoro nehýbe → když se začátek / konec zopakuje, nikdo to nepozná.
+  // Rozhovor 3 min: klip 14 začínal 10 snímky detailu, pak celek – zopakovat 10 snímků celku je lepší než krátký detail
+  const calm = async (e, t, d) => {
+    const a = await thumb(e, t), b = await thumb(e, t + d / 2), c = await thumb(e, t + d - 0.04);
+    return Math.max(meanDiff(a, b), meanDiff(a, c), meanDiff(b, c)) <= 5;
+  };
+  const REPEAT_MAX = 12.5; // snímků; do 5,5 vždy, do 12,5 jen v klidném záběru
   const fps0 = fps;
   const shortFirst = (q) => q.shots.length > 1 && Math.round((q.shots[0].out - q.shots[0].in) * fps0) / fps0 < MIN_SHOT;
   const shortLast = (q) => { const s = q.shots; return s.length > 1 && Math.round((s[s.length - 1].out - s[s.length - 1].in) * fps0) / fps0 < MIN_SHOT; };
@@ -364,7 +371,7 @@ async function edgeFragments(plan, seq) {
       // jako zopakovaný konec; jen ≤ 5 snímků (AI tok S11: upoutávka z panelu začínala 3 snímky celku)
       // a stejně kdekoli uprostřed, když soused zbytek převzít nemůže (sám má na kraji cizí záběr, je mimo plán, střih kamery
       // v prodloužení, řeč) – AI tok 10. 12.: 3 snímky moderátorky na začátku klipu za krátkým klipem
-      else if (d0 <= 5.5 / fps && !holdInOf(e.clip)) e.headRepeat = { d: d0 };
+      else if (!holdInOf(e.clip) && (d0 <= 5.5 / fps || (d0 <= REPEAT_MAX / fps && await calm(e, e.clip.in + d0, d0)))) e.headRepeat = { d: d0 };
     }
     const L = sh[sh.length - 1];
     const d1 = Math.round((L.out - L.in) * fps) / fps;
@@ -396,7 +403,7 @@ async function edgeFragments(plan, seq) {
         }
       }
       // uprostřed sekvence, soused zbytek převzít nemůže: posledních pár snímků = zopakované snímky záběru před střihem kamery
-      else if (!atSeqEnd && d1 <= 5.5 / fps) e.footRepeat = { d: d1 };
+      else if (!atSeqEnd && (d1 <= 5.5 / fps || (d1 <= REPEAT_MAX / fps && await calm(e, e.clip.out - d1 * 2, d1)))) e.footRepeat = { d: d1 };
     }
   }
 }
@@ -552,4 +559,44 @@ async function fixEdgeShots(app, seq, fileOf, progress = () => {}, opts = {}) {
   return { merged: todo.length };
 }
 
-module.exports = { reframeSequence, reframeCopy, fixEdgeShots, FsFile, facesIn, detector, shotTarget };
+/** Kontrola hotového střihu snímek po snímku (Petr 10. 12.: „nesmí se stát, že tam ulítne jeden frejm“): prvních a posledních
+ *  ~16 snímků každého video klipu přesně tak, jak je přehrávač / export ukáže (vSrc – i zopakovaný začátek a konec). Mezi dvěma
+ *  po sobě jdoucími snímky jednoho klipu je střih kamery jen na místě, kde záběr trvá aspoň MIN_SHOT – kratší kousek na kraji
+ *  klipu = cizí snímky = probliknutí. Vrací [{track, clip, t, frames}] (t = čas v sekvenci, frames = kolik snímků cizího záběru). */
+async function verifyEdges(app, seq, fileOf) {
+  const p = app.project, problems = [], srcs = new Map();
+  try {
+    for (let ti = 0; ti < seq.tracks.video.length; ti++) {
+      const clips = seq.tracks.video[ti].clips;
+      for (let ci = 0; ci < clips.length; ci++) {
+        const c = clips[ci], m = p.mediaById(c.mediaId);
+        if (!m || !m.hasVideo || !m.width) continue;
+        const fps = m.fps || seq.fps || 25, n = Math.round((c.out - c.in) * fps);
+        if (n < 2) continue;
+        let src = srcs.get(m.id);
+        if (!src) { src = await VideoSource.open(fileOf(m)); srcs.set(m.id, src); }
+        const ah = Math.round(AW * m.height / m.width / 2) * 2, cv = canvas(AW, ah), SW = 64, SH = Math.round(64 * ah / AW);
+        const idx = [];
+        const minF = Math.round(MIN_SHOT * fps), W = minF + 3; // kraje do délky nejkratšího povoleného záběru + rezerva
+        for (let f = 0; f < n; f++) if (f < W || f >= n - W) idx.push(f);
+        const vEnd = (m.duration || Infinity) - 1 / fps; // poslední snímek souboru dekodér někdy nevydá
+        const g = new Map();
+        for (const f of idx) {
+          const t = Math.min(vSrc(c, c.start + f / fps + 0.001), vEnd);
+          g.set(f, grayOf(await grab(src, t, cv), SW, SH));
+        }
+        // posloupnost „snímky stejného záběru“: střih kamery blízko začátku = první záběr kratší než MIN_SHOT
+        const cutsAt = [];
+        for (const f of idx) if (g.has(f - 1) && meanDiff(g.get(f - 1), g.get(f)) > 16) cutsAt.push(f);
+        for (const f of cutsAt) {
+          if (f < minF && f < n - 1) problems.push({ track: ti, clip: ci + 1, t: c.start + f / fps, frames: f, side: 'start' });
+          else if (n - f < minF) problems.push({ track: ti, clip: ci + 1, t: c.start + f / fps, frames: n - f, side: 'end' });
+        }
+      }
+    }
+  } finally { for (const s of srcs.values()) s.close(); }
+  return problems;
+}
+const vSrc = require('../../src/core/model').vSrc;
+
+module.exports = { reframeSequence, reframeCopy, fixEdgeShots, verifyEdges, FsFile, facesIn, detector, shotTarget };
