@@ -477,10 +477,38 @@ async function cutBounds(file, t, a, b) {
   // slova, ať si pauzu myslí cokoli časy přepisu (Whisper v prohlížeči časuje fráze o 0,1–0,6 s vedle; test na ČT24 Interview:
   // 27 ze 137 konců vět „ok“ ležel v řeči) – hlásit, ať AI větu vymění
   try {
-    if (inOk && await midSpeech(file, tin)) inOk = false;
-    if (outOk && await midSpeech(file, tout)) outOk = false;
+    if (inOk && await midSpeech(file, tin)) {
+      const q = await snapPause(file, t, tin, -1);
+      if (q !== null) tin = q; else inOk = false;
+    }
+    if (outOk && await midSpeech(file, tout)) {
+      const q = await snapPause(file, t, tout, 1);
+      if (q !== null) tout = q; else outOk = false;
+    }
   } catch (e) { /* bez zvuku */ }
   return { in: tin, out: tout, approx: true, inOk, outOk };
+}
+/** Hranice v řeči → nejbližší skutečná pauza (≥ 60 ms, 15 dB pod řečí) do ±0,4 s, ale jen když mezi ní a původním bodem
+ *  podle přepisu neleží žádné celé slovo (jinak by střih slovo přidal/ubral) – pak se hranice jen posune na čistou mezeru
+ *  místo uprostřed slova. Vrací nový čas, nebo null (pauza není / posun by změnil slova). dir: −1 začátek, +1 konec. */
+async function snapPause(file, t, t0, dir) {
+  const R = 0.4, x0 = Math.max(0, t0 - R - 1), x = await audio16k(file, x0, t0 + R + 1);
+  const thr = (await speechLevel(file, Math.max(0, t0 - 4), t0 + 4)) * Math.pow(10, -15 / 20);
+  const runs = []; let cur = null;
+  for (let u = t0 - R; u <= t0 + R; u += 0.005) {
+    const v = rmsWin(x, x0, u, PAUSE_W);
+    if (v !== null && v <= thr) { if (!cur) cur = { a: u, b: u }; else cur.b = u; } else if (cur) { runs.push(cur); cur = null; }
+  }
+  if (cur) runs.push(cur);
+  const W = t.words;
+  runs.sort((p, q) => Math.abs((p.a + p.b) / 2 - t0) - Math.abs((q.a + q.b) / 2 - t0));
+  for (const r of runs) {
+    const P = dir > 0 ? Math.min(r.b, r.a + 0.03) : Math.max(r.a, r.b - 0.03); // konec: hned za řečí; začátek: těsně před řečí
+    const lo = Math.min(P, t0), hi = Math.max(P, t0);
+    if (W.some((w) => { const m = (w.s + w.e) / 2; return m > lo && m < hi; })) continue;
+    return P;
+  }
+  return null;
 }
 async function midSpeech(file, t0) {
   const x0 = Math.max(0, t0 - 1.5), x = await audio16k(file, x0, t0 + 1.5);
