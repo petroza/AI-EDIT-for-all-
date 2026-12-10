@@ -246,7 +246,7 @@ function createTools(ctx) {
         if (s.cont && !picked.has(id - 1)) warnings.push(`#${id} continues #${id - 1}, which is not used – it may start mid-thought`);
       }
       if (!ranges.length) throw new Error('No valid picks.');
-      // Brána: žádná sekvence s hranou uprostřed řeči. Nečistý kraj se posune na nejbližší čistou hranici (≤ 3 slova, ≤ 1,2 s),
+      // Brána: žádná sekvence s hranou uprostřed řeči. Nečistý kraj se posune na nejbližší čistou hranici (≤ 3 slova, ≤ 1,2 s; kraj na hranici věty i na hranici sousední věty do 6 s),
       // jinak se nestaví a AI dostane náhradní picks.
       let map = null;
       try { map = T.cutMap(f, t, m.fps || 25); await map.boundary(ranges[0].a - 1); } catch (e) { map = null; }

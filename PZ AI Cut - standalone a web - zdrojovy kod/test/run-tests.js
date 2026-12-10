@@ -726,6 +726,22 @@ function seqWith(...ranges) {
       assert.strictEqual(g.refused.length, 1, JSON.stringify(g));
       assert.ok(/no words|replace picks/.test(g.refused[0]), g.refused[0]);
     });
+    await t('brána: nečistá hranice věty se posune na hranici sousední věty (celá věta, jen přidá/ubere), uprostřed věty ne', async () => {
+      // věty 0–2, 3–5, 6–8, 9–11; pauza jen za slovy 2 a 8 (za 5 je souvislá řeč)
+      const sp = []; for (let i = 0; i < 12; i++) sp.push({ w: 'v' + i + (i % 3 === 2 ? '.' : ''), d: 0.5, gap: i === 2 || i === 8 ? 0.4 : 0 });
+      const { t: tr, file } = mk(synth(sp));
+      const map = CT.cutMap(file, tr, 25);
+      const S = tr.sentences;
+      assert.strictEqual(S.length, 4);
+      const g = await CC.cleanGate(CT, { id: 'm1' }, tr, map, [{ a: S[2].w0, b: S[2].w1, id0: 3, id1: 3 }]);
+      assert.strictEqual(g.refused.length, 0, g.refused.join('|'));
+      assert.strictEqual(g.segments.length, 1);
+      assert.strictEqual(g.moved.length, 1);
+      assert.ok(/#3 start: moved 3 words earlier – added "v3 v4 v5\."/.test(g.moved[0]) && /whole sentence/.test(g.moved[0]), g.moved[0]);
+      // uprostřed věty (slovo 7) se nezačíná – o volbě slov rozhoduje volající
+      const g2 = await CC.cleanGate(CT, { id: 'm1' }, tr, map, [{ a: 7, b: 8, id0: 3, id1: 3 }]);
+      assert.strictEqual(g2.refused.length, 1, JSON.stringify(g2));
+    });
     await t('snapRawCut: bod v řeči se přichytí na pauzu do ±0,3 s, čistý zůstane, daleká pauza = unclean, ticho = unmeasured', async () => {
       const sp = []; for (let i = 0; i < 10; i++) sp.push({ w: 'd' + i, d: 0.6, gap: i === 3 ? 0.4 : 0 });
       const S = synth(sp), file = { pcm16k: S.pcm, name: 'syn' };
