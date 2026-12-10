@@ -473,7 +473,23 @@ async function cutBounds(file, t, a, b) {
     tin = i.t; inOk = i.ok; tout = o.t; outOk = o.ok;
   } catch (e) { /* bez zvuku: odhad z přepisu */ }
   if (tout <= tin + 0.2) { tin = Math.max(0, first.s); tout = Math.min(t.duration, last.e); }
+  // poslední kontrola podle zvuku: hranice, na které je přímo hlasitost řeči (≥ −9 dB vůči horní kvartile okolí), je uprostřed
+  // slova, ať si pauzu myslí cokoli časy přepisu (Whisper v prohlížeči časuje fráze o 0,1–0,6 s vedle; test na ČT24 Interview:
+  // 27 ze 137 konců vět „ok“ ležel v řeči) – hlásit, ať AI větu vymění
+  try {
+    if (inOk && await midSpeech(file, tin)) inOk = false;
+    if (outOk && await midSpeech(file, tout)) outOk = false;
+  } catch (e) { /* bez zvuku */ }
   return { in: tin, out: tout, approx: true, inOk, outOk };
+}
+async function midSpeech(file, t0) {
+  const x0 = Math.max(0, t0 - 1.5), x = await audio16k(file, x0, t0 + 1.5);
+  const v = [];
+  for (let u = x0 + 0.02; u < t0 + 1.5; u += 0.02) { const r = rmsWin(x, x0, u, 0.03); if (r !== null) v.push(r); }
+  if (v.length < 20) return false;
+  v.sort((p, q) => p - q);
+  const ref = v[Math.floor(v.length * 0.75)], here = rmsWin(x, x0, t0, 0.03);
+  return here !== null && ref > 0 && here > ref * Math.pow(10, -9 / 20);
 }
 /* Začátek a konec se počítají každý zvlášť (práh z 8 s řeči za začátkem / před koncem), takže začátek věty vyjde stejně,
  * ať je vybraná sama nebo s dalšími – podle toho titulky poznají, že hranice klipu je hranice věty (clipCaptionWords).
