@@ -188,10 +188,26 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     });
   }
 
+  /* SOCKY: automat pro sociální sítě bez AI – 9:16, 4:5 a 1:1 otevřené sekvence, každé s titulky z přepisu (bridge.js __pzSocky). */
+  function sockyNow() {
+    if (!parent.__pzSocky) return;
+    if (converting) { fmtMsg(L('Still converting – wait a moment.', 'Ještě převádím – chvilku strpení.'), 'warn'); return; }
+    converting = true;
+    fmtMsg(L('Socky: starting…', 'Socky: začínám…'));
+    parent.__pzSocky(function (t) { fmtMsg(t); }).then(function (r) {
+      converting = false;
+      fmtMsg(L('Socky done: ' + r.names.length + ' new sequence(s) (' + r.names.join(', ') + '), ' + r.captions + ' with captions; the original stays.' + (r.notes.length ? ' ' + r.notes.join('; ') + '.' : '') + ' Check the framing: Sequence → Auto Reframe → Check Framing per Shot.',
+        'Socky hotovo: ' + r.names.length + ' nové sekvence (' + r.names.join(', ') + '), ' + r.captions + ' s titulky; původní zůstává.' + (r.notes.length ? ' ' + r.notes.join('; ') + '.' : '') + ' Výřez zkontroluješ v Sekvence → Auto Reframe → Kontrola výřezu po záběrech.'), r.captions < r.names.length ? 'warn' : 'ok');
+    }, function (e) {
+      converting = false;
+      fmtMsg((CS ? 'Socky se nepovedly: ' : 'Socky failed: ') + (e && e.message || e), 'err');
+    });
+  }
+
   var QUICK = [
     { en: 'Soundbite', cs: 'Výrok', dur: '20', fmt: '', p: { en: 'Find the strongest soundbite of the guest: one complete thought that stands on its own, without the host. Make it a new sequence.', cs: 'Najdi nejsilnější výrok hosta: jednu celou myšlenku, která obstojí sama o sobě, bez moderátora. Udělej z ní novou sekvenci.' } },
     { en: 'Teaser', cs: 'Upoutávka', dur: '20', fmt: '9:16', p: { en: 'Make a news-style teaser: 2–4 short strong beats, a hook right at the start, tension at the end. New sequence with captions and a short headline at the top.', cs: 'Udělej upoutávku ve stylu zpravodajství: 2–4 krátké silné údery, hák hned na začátku, napětí na konec. Nová sekvence s titulky a krátkým nadpisem nahoře.' } },
-    { en: 'Socials', cs: 'Socky', dur: '30', fmt: '9:16', p: { en: 'Make 3 separate short clips for social media from this material: each one a complete, self-contained thought of about the target length, starting with a hook and ending on a clean pause. Every clip is its own new sequence with captions and a short headline at the top. Tell me which sentences you used for each.', cs: 'Udělej z tohoto materiálu 3 samostatné krátké klipy pro sociální sítě: každý jedna celá myšlenka, která obstojí sama, zhruba v cílové délce, s hákem na začátku a koncem v čisté pauze. Každý klip je vlastní nová sekvence s titulky a krátkým nadpisem nahoře. Napiš, které věty jsi do každého použil.' } },
+    { en: 'Socials', cs: 'Socky', auto: true },
     { en: 'Short version', cs: 'Zkrácená verze', dur: '180', fmt: '', p: { en: 'Make a short version of the interview: the most interesting thoughts in the original order, the host\'s questions only where needed. Remove slips and repetitions.', cs: 'Udělej zkrácenou verzi rozhovoru: nejzajímavější myšlenky v původním pořadí, otázky moderátora jen tam, kde jsou potřeba. Vyhoď přeřeknutí a opakování.' } },
     { en: 'Captions', cs: 'Titulky', dur: '', fmt: '', keep: true, p: { en: 'Add captions to the active sequence (transcribe its media first if needed).', cs: 'Přidej titulky do aktivní sekvence (když chybí přepis, nejdřív ho udělej).' } },
     { en: 'All social formats', cs: 'Všechny formáty', dur: '', fmt: '', keep: true, p: { en: 'Make 9:16, 4:5 and 1:1 versions of the active sequence (reframe_sequence) with a short headline at the top.', cs: 'Z aktivní sekvence udělej verze 9:16, 4:5 a 1:1 (reframe_sequence) a dej na ně krátký nadpis nahoře.' } },
@@ -220,6 +236,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     var quick = h('div', { class: 'quick' });
     QUICK.forEach(function (q) {
       quick.appendChild(h('button', { id: q.en === 'Captions' ? 'qCap' : undefined, text: CS ? q.cs : q.en, onclick: function () {
+        if (q.auto) { sockyNow(); return; }
         // bez připojené AI udělá titulky aplikace sama z přepisu (Sekvence → Titulky → Vytvořit titulky z přepisu)
         if (q.en === 'Captions' && !(AI && AI.state.state === 'connected') && parent.TN && parent.TN.app) { parent.TN.app.cmd('captionsFromTranscript'); return; }
         $('task').value = CS ? q.p.cs : q.p.en;

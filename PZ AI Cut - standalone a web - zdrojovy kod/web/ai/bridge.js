@@ -96,6 +96,34 @@ const normTask = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim(
 function taken(t) { t.waiting = S.tasks.length; S.working = { id: t.id, text: t.text, at: Date.now() }; }
 const tools = createTools(ctx);
 
+/* SOCKY – automat pro sociální sítě (bez AI): otevřená sekvence → 9:16, 4:5 a 1:1 (výřez podle obličejů, úklid krajů klipů),
+ * každá verze jako NOVÁ sekvence s titulky z přepisu (vzhled podle formátu). Původní sekvence se nemění. Formáty, které z ní
+ * nejdou (sekvence je už užší), se přeskočí. Vrací { names, captions, notes[] }; chybu vyhazuje jen když nejde udělat nic. */
+const SOCKY = [['9:16', 9, 16, 1080, 1920], ['4:5', 4, 5, 1080, 1350], ['1:1', 1, 1, 1080, 1080]];
+window.__pzSocky = async function (onStatus) {
+  const say = (t) => { try { onStatus && onStatus(t); } catch (e) { /* stav je jen informace */ } };
+  const app = window.TN.app, s = app.seq && app.seq();
+  if (!s) throw new Error('Open a sequence first.');
+  if (!window.__pzReframe) throw new Error('Reframing is not available.');
+  if (!['video', 'audio'].some((k) => (s.tracks[k] || []).some((tr) => tr.clips.length))) throw new Error('The open sequence is empty.');
+  const ratio = s.width / s.height;
+  const todo = SOCKY.filter((f) => ratio >= f[1] / f[2] + 0.02), notes = [];
+  for (const f of SOCKY) if (!todo.includes(f)) notes.push(f[0] + ': skipped – the sequence is not wider than that format');
+  if (!todo.length) throw new Error('„' + s.name + '“ is ' + s.width + '×' + s.height + ' – Socky need a wider sequence (16:9). Open the original sequence.');
+  const names = []; let captions = 0;
+  for (const [label, n, d, w, h] of todo) {
+    say('Socky: ' + label + ' – following faces…');
+    const r = await window.__pzReframe(s, n, d, w, h);
+    names.push(r.name);
+    const ns = app.project.sequences.find((x) => x.name === r.name);
+    if (ns && !(ns.captions || []).length) {
+      say('Socky: ' + label + ' – captions…');
+      try { await tools.add_captions({ name: ns.id }); captions++; } catch (e) { notes.push(label + ': no captions (' + (e && e.message || e) + ')'); }
+    } else if (ns) captions++;
+  }
+  return { names, captions, notes };
+};
+
 function addTask(text) {
   const t = { id: 't' + (++taskSeq), text: String(text).trim(), seconds: 0, at: Date.now() };
   if (!t.text) return null;
