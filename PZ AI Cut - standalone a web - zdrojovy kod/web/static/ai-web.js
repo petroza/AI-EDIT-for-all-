@@ -36,6 +36,17 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
   var SITE = location.origin;
   var isMac = /Mac/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');
   var MAGIC = L('Work from the PZ AI Cut panel.', 'Pracuj z panelu PZ AI Cut.');
+  /** Otevře v Claude Desktop nový chat s předvyplněnou větou MAGIC (oficiální odkaz claude://claude.ai/new?q=…,
+   *  support.claude.com 14729294) – stačí Enter. Musí běžet z kliknutí (Chrome jinak externí aplikaci neotevře). */
+  function openClaude() {
+    var a = document.createElement('a');
+    a.href = 'claude://claude.ai/new?q=' + encodeURIComponent(MAGIC);
+    a.target = '_top';
+    document.body.appendChild(a); a.click(); a.remove();
+    window.__pzOpenedClaude = (window.__pzOpenedClaude || 0) + 1; // pro testy
+  }
+  /** Připojený jen Codex (ten odkaz na otevření nemá) → poradit větu pro Codex; jinak se otevírá Claude. */
+  function codexOnly(S) { var c = (S && S.clients) || []; return c.length ? c.every(function (x) { return /codex/i.test(x); }) : aiKind === 'codex'; }
 
   /* ---------------- průvodce připojením ---------------- */
   var aiKind = store.get('pzAiKind', 'claude'); // claude | codex
@@ -186,8 +197,12 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
       h('div', { class: 'ttl', text: L('Format for social media', 'Formát pro sítě') }), h('div', { class: 'fmts', id: 'fmtChips' }),
       h('div', { class: 'adds', id: 'adds' }),
     ]));
+    pane.appendChild(h('div', { class: 'aiNow', id: 'aiNow' }, [h('span', { class: 'ndot', id: 'aiNowDot' }), h('span', { id: 'aiNowText', class: 'grow' })]));
     pane.appendChild(h('div', { class: 'row' }, [h('button', { class: 'btn primary grow', id: 'send', text: L('Send to AI', 'Poslat AI') })]));
-    pane.appendChild(h('div', { class: 'hint warn hidden', id: 'sendWarn' }));
+    pane.appendChild(h('div', { class: 'hint warn hidden', id: 'sendWarn' }, [h('div', { id: 'sendWarnText' }), h('div', { class: 'row hidden', id: 'sendWarnAct', style: 'margin-top:6px' }, [
+      h('button', { class: 'btn small', id: 'reopen', text: L('Open Claude again', 'Otevřít Claude znovu'), onclick: function () { openClaude(); } }),
+      copyBtn(function () { return MAGIC; }, L('Copy the sentence', 'Zkopírovat větu')),
+    ])]));
 
     pane.appendChild(h('div', { id: 'result', class: 'card result hidden' }, [
       h('div', { class: 'rhead' }, [h('span', { class: 'rlabel', text: L('Result', 'Výsledek') }), h('b', { id: 'resultName' })]),
@@ -277,6 +292,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
   /* ---------------- stav ---------------- */
   function fmtTime(t) { var d = new Date(t); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   var STATIC = {
+    'AI took the task': 'AI si zadání převzala',
     'Claude Desktop connected': 'Claude Desktop připojen', 'Claude connected': 'Claude připojen', 'Codex connected': 'Codex připojen',
     'Claude disconnected': 'Claude odpojen', 'Codex disconnected': 'Codex odpojen', 'Claude Desktop disconnected': 'Claude Desktop odpojen',
   };
@@ -294,7 +310,13 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     if (on && $('sendWarn')) $('sendWarn').classList.add('hidden');
     if (on) $('startText').textContent = L('To let ' + who + ' take tasks from this panel, write to ' + (many ? 'one of them' : 'it') + ' once:',
       many ? 'Úkoly z tohoto panelu si začne brát ten z nich (' + who + '), kterému jednou napíšeš:' : who + ' si začne brát úkoly z tohoto panelu, když mu jednou napíšeš:');
-    if ($('sendWarn') && !(S.tasks && S.tasks.length)) $('sendWarn').classList.add('hidden'); // zadání smazána (Nový projekt) → hláška pryč
+    if ($('sendWarn') && !(S.tasks && S.tasks.length)) $('sendWarn').classList.add('hidden'); // zadání převzato / smazána (Nový projekt) → hláška pryč
+    if (on) try { localStorage.setItem('pzEverConnected', '1'); } catch (e) { /* bez úložiště */ }
+    var app = codexOnly(S) ? 'Codex' : 'Claude';
+    $('aiNowDot').className = 'ndot' + (S.listening ? ' on' : on ? ' idle' : '');
+    $('aiNowText').textContent = S.listening ? L(app + ' is ready – send a task and it starts right away.', app + ' je připravený – po odeslání se hned pustí do práce.')
+      : on ? (app === 'Codex' ? L('After sending, write in Codex: ' + MAGIC, 'Po odeslání napiš v Codexu: ' + MAGIC) : L('After sending, Claude opens with the request ready – just press Enter there.', 'Po odeslání se otevře Claude s připraveným textem – v něm jen stiskni Enter.'))
+        : L('The AI is not connected – see the Connection tab.', 'AI není připojená – nastav ji v záložce Připojení.');
     if ($('qCap')) { $('qCap').textContent = on ? L('Captions', 'Titulky') : L('Captions (no AI)', 'Titulky (bez AI)'); $('qCap').title = on ? '' : L('Creates captions from the transcript right here – no AI needed.', 'Vytvoří titulky z přepisu rovnou tady – AI není potřeba.'); }
     $('send').textContent = on && S.clients && S.clients.length === 1 ? L('Send to ' + who, 'Poslat do ' + who) : L('Send to AI', 'Poslat AI');
     var blocked = S.state === 'blocked';
@@ -343,15 +365,31 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     if (!text) { $('task').focus(); return; }
     var sfx = presetSuffix();
     if (sfx) text += '\n' + sfx;
+    var st = AI && AI.state, conn = !!st && st.state === 'connected', ready = !!st && st.listening;
+    var ever = false; try { ever = localStorage.getItem('pzEverConnected') === '1'; } catch (e) { /* bez úložiště */ }
+    var codex = codexOnly(st);
     if (AI) AI.addTask(text);
-    if (!AI || AI.state.state !== 'connected') {
-      // AI není připojená: úkol počká ve frontě – říct to a ukázat, jak ji připojit
-      var warn = $('sendWarn');
-      if (warn) { warn.textContent = L('The AI is not connected yet – your task is waiting. Connect it on the Connection tab; it will start then.', 'AI zatím není připojená – zadání počká. Připoj ji v záložce Připojení, pak se do něj hned pustí.'); warn.classList.remove('hidden'); }
+    // Nikdo zadání z panelu nebere (neběží konverzace „Pracuj z panelu…“) → otevřít Claude s připravenou větou, stačí Enter.
+    // Bez připojení jen když tu konektor už někdy běžel (Claude Desktop je vypnutý – odkaz ho spustí a konektor se připojí).
+    if (!ready && !codex && (conn || ever)) {
+      openClaude();
+      showWarn(L('Claude is opening with the sentence „' + MAGIC + '“ ready – press Enter there. Claude then picks up your task and starts. (The first time, Chrome asks whether to open Claude – click Open.)',
+        'Otevírám Claude s připravenou větou „' + MAGIC + '“ – v něm stiskni Enter. Claude si pak zadání vyzvedne a pustí se do práce. (Poprvé se Chrome zeptá, jestli otevřít Claude – klikni na Otevřít.)'), true);
+    } else if (!ready && codex && conn) {
+      showWarn(L('Your task is waiting. Write in Codex: ' + MAGIC, 'Zadání čeká. Napiš v Codexu: ' + MAGIC), false, true);
+    } else if (!conn && !ready) {
+      // AI není připojená a nikdy nebyla: úkol počká ve frontě – říct to a ukázat, jak ji připojit
+      showWarn(L('The AI is not connected yet – your task is waiting. Connect it on the Connection tab; it will start then.', 'AI zatím není připojená – zadání počká. Připoj ji v záložce Připojení, pak se do něj hned pustí.'));
     }
     try { navigator.clipboard.writeText(text); } catch (e) { /* bez schránky */ }
     $('task').value = '';
   };
+  function showWarn(text, reopen, copyOnly) {
+    $('sendWarnText').textContent = text;
+    $('sendWarnAct').classList.toggle('hidden', !reopen && !copyOnly);
+    $('reopen').classList.toggle('hidden', !reopen);
+    $('sendWarn').classList.remove('hidden');
+  }
   // karta Výsledek: otevřít sekvenci od AI a přehrát / upravit text / exportovat
   function openResult() {
     var T = parent.TN, r = AI && AI.state.result;

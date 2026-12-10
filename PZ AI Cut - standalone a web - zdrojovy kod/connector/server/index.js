@@ -11,7 +11,7 @@
 const http = require('http');
 const { TOOLS, INSTRUCTIONS } = require('./tools');
 
-const VERSION = '1.4.1';
+const VERSION = '1.4.2';
 // 10 portů: Claude Desktop běží i ve 2 instancích (chat + agent), k tomu každá relace Claude Code a Codex – 3 nestačily
 const PORTS = [7895, 7896, 7897, 7898, 7899, 7900, 7901, 7902, 7903, 7904];
 const ORIGINS_ALL = [
@@ -44,11 +44,21 @@ const tabs = new Map(); // tab -> { act, seen, task }
  * (1) přichycená karta zmizí (zavřená, 25 s bez dotazu), nebo (2) uživatel zadal úkol z panelu AI v jiné kartě.
  * Výsledek prvního úkolu po změně nese upozornění pro AI. */
 let pinned = null, tabNote = '';
+/* Rozdělaný úkol z panelu: od chvíle, kdy wait_task vrátí zadání z karty X, jde všechno do X, dokud AI úkol nedokončí
+ * (report_task done/error) nebo si nevezme další (wait_task). Jinak by zadání čekající v jiné kartě kartu přepnulo
+ * uprostřed práce (zadání z karty A, střih v projektu karty B). */
+let workTab = null;
+const sentTab = new Map(); // id úlohy -> { tab, tool }
 function bestTab() {
   let best = null;
   for (const [id, t] of tabs) {
     if (Date.now() - t.seen > 25000) { tabs.delete(id); continue; }
     if (!best || t.act > best.act) best = { id, act: t.act, seen: t.seen };
+  }
+  if (workTab) {
+    const w = tabs.get(workTab);
+    if (w) { pinned = workTab; return { id: workTab, act: w.act, seen: w.seen }; }
+    workTab = null;
   }
   const claim = [...tabs.entries()].find(([id, t]) => t.task && id !== pinned);
   if (claim) { if (pinned) tabNote = 'the user gave a task from the AI panel in another editor tab – you now work there'; pinned = claim[0]; }
@@ -60,6 +70,7 @@ function bestTab() {
 let redispatch = null;
 function dispatch() {
   while (queue.length && pollers.length) {
+    if (queue[0].tool === 'wait_task') workTab = null; // AI je připravená na další zadání – může přijít z kterékoli karty
     const best = bestTab();
     let i = best ? pollers.findIndex((p) => p.tab === best.id) : 0;
     if (i < 0) {
@@ -70,6 +81,8 @@ function dispatch() {
     const job = queue.shift();
     const p = pollers.splice(i, 1)[0];
     clearTimeout(p.timer);
+    sentTab.set(job.id, { tab: p.tab, tool: job.tool });
+    if (job.tool === 'report_task' && job.args && (job.args.done || job.args.error)) workTab = null;
     send(p.res, 200, job, p.origin);
   }
 }
@@ -79,6 +92,7 @@ function callWeb(tool, args, timeoutMs) {
     const id = 'j' + (++seq);
     const timer = setTimeout(() => {
       pending.delete(id);
+      sentTab.delete(id);
       const i = queue.findIndex((j) => j.id === id);
       if (i >= 0) queue.splice(i, 1);
       resolve({ ok: false, error: 'The PZ AI Cut page did not answer in time. Is it still open in Chrome?' });
@@ -149,6 +163,8 @@ function handle(req, res) {
         const r = JSON.parse(body);
         if (r.info) webInfo = r.info;
         const p = r.id && pending.get(r.id);
+        const sTab = r.id && sentTab.get(r.id);
+        if (sTab) { sentTab.delete(r.id); if (sTab.tool === 'wait_task' && r.ok && r.result && r.result !== 'no task') workTab = sTab.tab; }
         if (p) { clearTimeout(p.timer); pending.delete(r.id); p.resolve(r); }
         send(res, 200, { ok: true }, origin);
       } catch (e) { send(res, 400, { ok: false }, origin); }

@@ -70,6 +70,9 @@
   .log div { padding: 3px 6px; border-left: 2px solid var(--line); }
   .log .task { border-color: var(--accent); color: #ddd6fe; } .log .ok { border-color: var(--ok); } .log .err { border-color: var(--err); color: #fecaca; } .log .call { color: var(--dim); }
   select { height: 30px; background: var(--card2); border: 1px solid var(--line); border-radius: 3px; color: var(--text); font: inherit; padding: 0 6px; }
+  .aiNow { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); margin: 10px 0 6px; }
+  .ndot { width: 8px; height: 8px; border-radius: 50%; background: var(--err); flex: none; }
+  .ndot.idle { background: var(--warn); } .ndot.on { background: var(--ok); }
   .hint { font-size: 12px; color: var(--dim); }
   .res { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; align-items: center; }
   .res .k { color: var(--dim); }

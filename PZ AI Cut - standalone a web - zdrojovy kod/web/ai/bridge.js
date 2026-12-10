@@ -44,6 +44,8 @@ const S = {
   progress: null,     // { text, p }
   tasks: [],          // úkoly z panelu čekající na Clauda
   lastCall: 0,
+  lastWait: 0,        // kdy naposledy AI čekala na zadání (wait_task) – mezi dvěma voláními je krátká mezera
+  listening: false,   // AI teď čeká na zadání z panelu (konverzace „Pracuj z panelu PZ AI Cut.“ běží)
   result: null,       // { name, at } – poslední sekvence, kterou AI vytvořila (karta Výsledek v panelu)
   quality: (() => { let q = null; try { q = localStorage.getItem('pzAsrQuality2'); /* starý klíč pzAsrQuality (kolo 1) se úmyslně nečte */ } catch (e) { /* bez úložiště */ } return q || (weakPc() || slowPc() ? 'standard' : DEFAULT_QUALITY); })(),
   // pzAutoAsr2 (kolo 5): stará hodnota pzAutoAsr se ignoruje – vypnul ji tester/automat, ne uživatel (redaktor-4: přepis se po importu nespustil)
@@ -59,15 +61,27 @@ function addLog(kind, text) {
 
 let taskSeq = 0;
 const taskWaiters = [];
+/** Čeká AI na zadání? Mezi dvěma wait_task je pár sekund mezera, proto 15 s tolerance. */
+const WAIT_GRACE = 15000;
+let listenTimer = null;
+function syncListening() {
+  if (taskWaiters.length) S.lastWait = Date.now();
+  const on = taskWaiters.length > 0 || Date.now() - S.lastWait < WAIT_GRACE;
+  clearTimeout(listenTimer);
+  if (on && !taskWaiters.length) listenTimer = setTimeout(syncListening, WAIT_GRACE - (Date.now() - S.lastWait) + 50);
+  if (on !== S.listening) { S.listening = on; emit(); }
+}
 const ctx = {
   progress(text, p) { S.progress = text ? { text, p } : null; emit(); },
   quality: () => qualityNow(),
   waitTask(ms) {
-    if (S.tasks.length) { const t = S.tasks.shift(); emit(); return Promise.resolve(t); }
+    S.lastWait = Date.now();
+    if (S.tasks.length) { const t = S.tasks.shift(); addLog('info', 'AI took the task'); syncListening(); emit(); return Promise.resolve(t); }
     return new Promise((res) => {
       const w = { res };
-      w.timer = setTimeout(() => { const i = taskWaiters.indexOf(w); if (i >= 0) taskWaiters.splice(i, 1); res(null); }, ms);
+      w.timer = setTimeout(() => { const i = taskWaiters.indexOf(w); if (i >= 0) taskWaiters.splice(i, 1); syncListening(); res(null); }, ms);
       taskWaiters.push(w);
+      syncListening();
     });
   },
   report(a) { addLog(a.error ? 'err' : a.done ? 'ok' : 'info', a.message); },
@@ -79,7 +93,7 @@ function addTask(text) {
   if (!t.text) return null;
   addLog('task', t.text);
   const w = taskWaiters.shift();
-  if (w) { clearTimeout(w.timer); w.res(t); } else S.tasks.push(t);
+  if (w) { clearTimeout(w.timer); w.res(t); addLog('info', 'AI took the task'); syncListening(); } else S.tasks.push(t);
   claimTab();
   emit();
   return t;
@@ -138,9 +152,10 @@ function syncState() {
   emit();
 }
 async function pollPort(port, info) {
-  conns.set(port, { client: info.client || 'Claude' });
+  // Claude Desktop v režimu agenta (Cowork) se hlásí jako „local-agent-mode-…“ – pro uživatele je to taky Claude
+  conns.set(port, { client: /^local-agent-mode/i.test(info.client || '') ? 'Claude' : (info.client || 'Claude') });
   syncState();
-  addLog('info', (info.client || 'Claude') + ' connected');
+  addLog('info', conns.get(port).client + ' connected');
   for (;;) {
     try {
       touch();
