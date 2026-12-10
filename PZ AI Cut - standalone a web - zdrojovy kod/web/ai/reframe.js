@@ -164,7 +164,12 @@ async function cameraCuts(src, a, b, fps, ah, stepS = 0.5) {
   const thumb = async (t) => grayOf(await grab(src, t, cv), SW, SH);
   const step = stepS, cuts = [];
   let pt = a + 0.04, pg = await thumb(pt);
-  for (let t = a + step; t < b - 0.04; t += step) {
+  // vzorky po kroku a navíc poslední snímek úseku (b − 0,02 s leží v něm) – jinak střih v posledním snímku klipu nikdo
+  // neviděl a soused k němu přidal další snímky cizího záběru (AI tok 10. 12., test/edge-flash.js)
+  const ts = [];
+  for (let t = a + step; t < b - 0.04; t += step) ts.push(t);
+  if (b - 0.02 > (ts.length ? ts[ts.length - 1] : pt) + 0.01) ts.push(b - 0.02);
+  for (const t of ts) {
     const g = await thumb(t);
     if (meanDiff(pg, g) > 16) {
       // půlení mezi pt a t na přesnost jednoho snímku
@@ -333,6 +338,9 @@ async function edgeFragments(plan, seq) {
     return grayOf(await grab(e.src, t, cv.get(e.ah)), SW, SH);
   };
   const same = async (e, a, b) => meanDiff(await thumb(e, a), await thumb(e, b)) <= 16;
+  const fps0 = fps;
+  const shortFirst = (q) => q.shots.length > 1 && Math.round((q.shots[0].out - q.shots[0].in) * fps0) / fps0 < MIN_SHOT;
+  const shortLast = (q) => { const s = q.shots; return s.length > 1 && Math.round((s[s.length - 1].out - s[s.length - 1].in) * fps0) / fps0 < MIN_SHOT; };
   for (const e of plan) {
     const sh = e.shots;
     if (sh.length < 2) continue;
@@ -347,19 +355,21 @@ async function edgeFragments(plan, seq) {
       // pod ním je vidět spodní stopa
       const ti0 = seq.tracks.video.indexOf(e.track);
       if (!prev && !prevReal && ti0 > 0 && E.topBelow(seq, ti0, e.clip.start + tol)) e.cutHead = { d: d0 };
-      else if (prev && !prev.tail && prev.clip.out + d0 <= (prev.m.duration || 0) - 0.05 &&
+      else if (prev && !prev.tail && !shortLast(prev) && prev.clip.out + d0 <= (prev.m.duration || 0) - 0.05 &&
           await same(prev, prev.clip.out - 0.04, prev.clip.out + d0 - 0.02) && await lipsOk(d0)) e.lead = { prev, d: d0 };
       // úplný začátek sekvence (není soused, který by zbytek převzal): zbytek se odstřihne i se zvukem a sekvence se posune,
       // jen když v něm není řeč (kolo 8, redaktorka: video 4:5 začínalo 2 snímky moderátorky)
       else if (!prev && e.clip.start < tol && e.file && await quietHead(e.file, e.clip.in, d0)) e.head = { d: d0 };
       // úplný začátek pod řečí (odstřihnout nejde, soused není): prvních pár snímků = další snímky téhož záběru (holdIn) –
       // jako zopakovaný konec; jen ≤ 5 snímků (AI tok S11: upoutávka z panelu začínala 3 snímky celku)
-      else if (!prev && e.clip.start < tol && d0 <= 5.5 / fps && !holdInOf(e.clip)) e.headRepeat = { d: d0 };
+      // a stejně kdekoli uprostřed, když soused zbytek převzít nemůže (sám má na kraji cizí záběr, je mimo plán, střih kamery
+      // v prodloužení, řeč) – AI tok 10. 12.: 3 snímky moderátorky na začátku klipu za krátkým klipem
+      else if (d0 <= 5.5 / fps && !holdInOf(e.clip)) e.headRepeat = { d: d0 };
     }
     const L = sh[sh.length - 1];
     const d1 = Math.round((L.out - L.in) * fps) / fps;
     // konec už má zopakované snímky (hold) – zbytek ve zdroji tam je, ale vidět není
-    if (d1 > 0 && d1 < MIN_SHOT && !holdOf(e.clip) && !((e.lead || e.head) && sh.length < 3)) {
+    if (d1 > 0 && d1 < MIN_SHOT && !holdOf(e.clip) && !((e.lead || e.head || e.headRepeat || e.cutHead) && sh.length < 3)) {
       const end = clipEnd(e.clip);
       const next = plan.find((q) => q !== e && q.track === e.track && Math.abs(q.clip.start - end) < tol);
       const lipsT = d1 <= 5.5 / fps || !e.file ? true : await quietHead(e.file, e.clip.out - d1 - 0.03, d1);
@@ -369,7 +379,7 @@ async function edgeFragments(plan, seq) {
       const seqEnd = Math.max(...['video', 'audio'].flatMap((k) => seq.tracks[k].flatMap((t) => t.clips.map(clipEnd))));
       const atSeqEnd = Math.abs(end - seqEnd) < tol && !e.track.clips.some((c) => c !== e.clip && c.start > e.clip.start);
       if (!next && !nextReal && ti1 > 0 && E.topBelow(seq, ti1, end - tol)) e.cutTail = { d: d1 };
-      else if (next && !next.lead && next.clip.in - d1 >= 0 &&
+      else if (next && !next.lead && !shortFirst(next) && next.clip.in - d1 >= 0 &&
           await same(next, next.clip.in - d1 + 0.02, next.clip.in + 0.04) && lipsT) e.tail = { next, d: d1 };
       // úplný konec sekvence (nic za klipem): zbytek odstřihnout i se zvukem, když v něm není řeč (kolo 8: d 10 snímků celku na konci)
       else if (!next && !nextReal && e.file && atSeqEnd) {
@@ -385,6 +395,8 @@ async function edgeFragments(plan, seq) {
           else if (d1 <= 5.5 / fps) e.footRepeat = { d: d1 };
         }
       }
+      // uprostřed sekvence, soused zbytek převzít nemůže: posledních pár snímků = zopakované snímky záběru před střihem kamery
+      else if (!atSeqEnd && d1 <= 5.5 / fps) e.footRepeat = { d: d1 };
     }
   }
 }
@@ -487,14 +499,23 @@ async function fixEdgeShots(app, seq, fileOf, progress = () => {}, opts = {}) {
       for (const clip of track.clips) {
         const m = p.mediaById(clip.mediaId);
         if (only && !only.has(clip.id)) continue;
-        if (!m || !m.hasVideo || !m.width || clip.out - clip.in < 2 * MIN_SHOT + 0.2) continue;
+        // i krátké klipy (AI tok 10. 12.: klip 0,88 s „Je to Bára Šimková.“ končil snímkem dalšího záběru a následující
+        // klip začínal 3 snímky cizího záběru – oba se přeskočily, v sestřihu bliklo)
+        if (!m || !m.hasVideo || !m.width || clip.out - clip.in < 0.2) continue;
         let src = srcs.get(m.id);
         if (!src) { src = await VideoSource.open(fileOf(m)); srcs.set(m.id, src); }
         const ah = Math.round(AW * m.height / m.width / 2) * 2, fps = m.fps || 25;
         // poslední snímky souboru dekodér někdy nevydá; zopakovaný konec (hold) má ve zdroji cizí záběr – nehledat v něm
         const vEnd = Math.min(clip.out - holdOf(clip), (m.duration || clip.out) - 2 / fps);
-        const head = await cameraCuts(src, clip.in + holdInOf(clip), clip.in + MIN_SHOT + 0.1, fps, ah, 0.1);
-        const tail = vEnd - (clip.out - MIN_SHOT - 0.1) > 0.2 ? await cameraCuts(src, clip.out - MIN_SHOT - 0.1, vEnd, fps, ah, 0.1) : [];
+        let head, tail;
+        if (clip.out - clip.in < 2 * MIN_SHOT + 0.2) {
+          // krátký klip: projít celý najednou (okna u krajů by se překrývala)
+          const all = vEnd - (clip.in + holdInOf(clip)) > 0.08 ? await cameraCuts(src, clip.in + holdInOf(clip), vEnd, fps, ah, 0.1) : [];
+          head = all.filter((t) => t < clip.in + MIN_SHOT); tail = all.filter((t) => t > clip.out - MIN_SHOT && !head.includes(t));
+        } else {
+          head = await cameraCuts(src, clip.in + holdInOf(clip), clip.in + MIN_SHOT + 0.1, fps, ah, 0.1);
+          tail = vEnd - (clip.out - MIN_SHOT - 0.1) > 0.2 ? await cameraCuts(src, clip.out - MIN_SHOT - 0.1, vEnd, fps, ah, 0.1) : [];
+        }
         const bounds = [clip.in, ...head.slice(-1), ...tail.slice(0, 1), clip.out];
         const shots = [];
         for (let i = 0; i < bounds.length - 1; i++) shots.push({ in: bounds[i], out: bounds[i + 1], x: null });
