@@ -602,3 +602,8 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):focus-visible, se
 .modal-box a:hover { color: #b4cdff; }
 .modal-box .row label { white-space: nowrap; width: 160px; }
 .clip .fx { font-size: 11px !important; color: #e3eef4 !important; background: rgba(0,0,0,.4) !important; }
+
+/* dialog Export: popisky se nezmenšují, pole tvoří jeden sloupec (vpravo rezerva na tlačítko „…“) */
+.modal-box .row > label { flex: none; }
+#exFmt, #exEnc, #exLoud, #exRange { margin-right: 34.8px; min-width: 0; width: 0; flex: 1; }
+#exInfo { white-space: normal; }
