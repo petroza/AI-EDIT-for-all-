@@ -53,8 +53,12 @@
   .chip { height: 26px; padding: 0 9px; border-radius: 3px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
   .chip:hover { border-color: var(--accent2); }
   .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .fmts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  .fmt { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 3px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; font: inherit; text-align: left; }
+  .fmts { display: flex; flex-wrap: wrap; gap: 4px; }
+  .opts { border: 1px solid var(--line); border-radius: 3px; background: var(--card); }
+  .opts > summary { cursor: pointer; padding: 8px 11px; font-size: 12.5px; font-weight: 600; color: var(--dim); }
+  .opts[open] > summary { color: var(--text); border-bottom: 1px solid var(--line); }
+  .optsBody { padding: 9px 11px 11px; display: flex; flex-direction: column; gap: 6px; }
+  .fmt { display: flex; gap: 6px; align-items: center; padding: 3px 9px 3px 6px; border-radius: 3px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; font: inherit; text-align: left; }
   .fmt:hover { border-color: var(--accent2); }
   .fmt.on { border-color: var(--accent); background: rgba(139,92,246,.16); }
   .fmt .shape { flex: none; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; }

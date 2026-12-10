@@ -150,17 +150,26 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
           if (f.v && !$('task').value.trim()) convertNow(f);
         } }, [
         h('span', { class: 'shape' }, [h('i', { style: 'width:' + Math.round(f.w * s) + 'px;height:' + Math.round(f.hh * s) + 'px' })]),
-        h('div', {}, [h('b', { text: CS && f.cs ? f.cs : f.en }), h('span', { text: CS ? f.sub.cs : f.sub.en })]),
+        h('b', { text: f.v || (CS ? 'Původní' : 'Original') }),
       ]));
     });
     var sfx = presetSuffix();
     $('adds').textContent = sfx ? L('Added to the task: ', 'Přidá se k zadání: ') + sfx : '';
+    var fo = FMT.filter(function (x) { return x.v === preset.fmt; })[0];
+    $('optsSum').textContent = L('Length and format', 'Stopáž a formát') + ' · ' + (preset.dur ? durText(preset.dur) : 'Auto') + ' · ' + (preset.fmt ? fo.v : (CS ? 'původní' : 'original'));
   }
 
   /* Okamžitý převod otevřené sekvence do formátu (bez AI): nová sekvence, původní zůstává. */
   var DIMS = { '9:16': [9, 16, 1080, 1920], '4:5': [4, 5, 1080, 1350], '1:1': [1, 1, 1080, 1080], '16:9': [16, 9, 1920, 1080] };
   var converting = false;
-  function fmtMsg(text, kind) { var el = $('fmtStatus'); if (!el) return; el.textContent = text || ''; el.className = 'fmtStatus' + (kind ? ' ' + kind : ''); }
+  var fmtTimer = 0;
+  function fmtMsg(text, kind) {
+    var el = $('fmtStatus'); if (!el) return;
+    el.textContent = text || ''; el.className = 'fmtStatus' + (kind ? ' ' + kind : '');
+    clearTimeout(fmtTimer);
+    // hotovo / upozornění po chvíli samo zmizí (aby tu nezůstávala zastaralá hláška); průběžný stav (bez druhu) ne
+    if (text && kind) fmtTimer = setTimeout(function () { el.textContent = ''; el.className = 'fmtStatus'; }, kind === 'ok' ? 60000 : 20000);
+  }
   function convertNow(f) {
     var T = parent.TN, D = DIMS[f.v];
     if (!T || !T.app || !D || !parent.__pzReframe) return;
@@ -275,11 +284,15 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
       } }));
     });
     pane.appendChild(quick);
-    pane.appendChild(h('div', { class: 'presets' }, [
-      h('div', { class: 'ttl', text: L('Length', 'Stopáž') }), h('div', { class: 'chips', id: 'durChips' }),
-      h('div', { class: 'ttl', text: L('Format for social media', 'Formát pro sítě') }), h('div', { class: 'fmts', id: 'fmtChips' }),
-      h('div', { class: 'adds', id: 'adds' }),
-      h('div', { class: 'fmtStatus', id: 'fmtStatus' }),
+    pane.appendChild(h('div', { class: 'fmtStatus', id: 'fmtStatus' }));
+    pane.appendChild(h('details', { class: 'opts', id: 'opts' }, [
+      h('summary', { id: 'optsSum' }),
+      h('div', { class: 'optsBody' }, [
+        h('div', { class: 'ttl', text: L('Length', 'Stopáž') }), h('div', { class: 'chips', id: 'durChips' }),
+        h('div', { class: 'ttl', text: L('Format', 'Formát') }), h('div', { class: 'fmts', id: 'fmtChips' }),
+        h('div', { class: 'adds', id: 'adds' }),
+        h('div', { class: 'hint', text: L('Only for your own tasks – Socky choose the length and make all formats themselves. A format click with an empty task converts the open sequence right away.', 'Jen pro vlastní zadání – Socky si stopáž zvolí samy a udělají všechny formáty. Klik na formát s prázdným zadáním hned převede otevřenou sekvenci.') }),
+      ]),
     ]));
     pane.appendChild(h('div', { class: 'queue hidden', id: 'queue' }));
     pane.appendChild(h('div', { class: 'aiNow', id: 'aiNow' }, [h('span', { class: 'ndot', id: 'aiNowDot' }), h('span', { id: 'aiNowText', class: 'grow' })]));
@@ -305,7 +318,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     ]));
     pane.appendChild(h('div', { id: 'prog', class: 'card hidden' }, [h('div', { id: 'progText', class: 'dim' }), h('div', { class: 'bar' }, [h('i', { id: 'progBar' })])]));
     pane.appendChild(h('div', { class: 'card' }, [h('h3', { text: L('Activity', 'Průběh') }), h('div', { class: 'log', id: 'log' }, [h('div', { class: 'call', text: L('Nothing yet.', 'Zatím nic.') })])]));
-    pane.appendChild(h('div', { class: 'card' }, [
+    pane.appendChild(h('div', { class: 'card', id: 'resCard' }, [
       h('h3', { text: L('Computer load', 'Vytížení počítače') }),
       h('div', { class: 'res', id: 'res' }),
     ]));
@@ -328,7 +341,7 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     ]);
     bar.lastChild.onclick = function () { showTab('conn'); };
     var task = h('div', { class: 'tabbody', id: 'bodyTask' }), conn = h('div', { class: 'tabbody', id: 'bodyConn' });
-    var connIds = ['setup', 'start', 'qualityRow', 'autoRow', 'privacy'];
+    var connIds = ['setup', 'start', 'qualityRow', 'autoRow', 'resCard', 'privacy'];
     Array.prototype.slice.call(pane.children).forEach(function (el) { (connIds.indexOf(el.id) >= 0 ? conn : task).appendChild(el); });
     pane.appendChild(bar); pane.appendChild(task); pane.appendChild(conn);
     showTab(AI && AI.state && AI.state.state === 'connected' ? 'task' : 'conn');
@@ -428,8 +441,9 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     var app = codexOnly(S) ? 'Codex' : 'Claude';
     $('aiNowDot').className = 'ndot' + (S.listening ? ' on' : on ? ' idle' : '');
     $('aiNowText').textContent = S.listening ? L(app + ' is ready – send a task and it starts right away.', app + ' je připravený – po odeslání se hned pustí do práce.')
-      : on ? (app === 'Codex' ? L('After sending, write in Codex: ' + MAGIC, 'Po odeslání napiš v Codexu: ' + MAGIC) : L('After sending, Claude opens with the request ready – just press Enter there.', 'Po odeslání se otevře Claude s připraveným textem – v něm jen stiskni Enter.'))
+      : on ? (app === 'Codex' ? L('After sending, write in Codex: ' + MAGIC, 'Po odeslání napiš v Codexu: ' + MAGIC) : L('After sending, Claude opens with the request ready – just press Enter there.', 'Enter odešle zadání, Claude se otevře s textem – v něm stiskni Enter.'))
         : L('The AI is not connected – see the Connection tab.', 'AI není připojená – nastav ji v záložce Připojení.');
+    $('aiNow').classList.toggle('hidden', !!($('fmtStatus') && $('fmtStatus').textContent) || !!(S.tasks && S.tasks.length));
     if ($('qCap')) { $('qCap').textContent = on ? L('Captions', 'Titulky') : L('Captions (no AI)', 'Titulky (bez AI)'); $('qCap').title = on ? '' : L('Creates captions from the transcript right here – no AI needed.', 'Vytvoří titulky z přepisu rovnou tady – AI není potřeba.'); }
     $('send').textContent = on && S.clients && S.clients.length === 1 ? L('Send to ' + who, 'Poslat do ' + who) : L('Send to AI', 'Poslat AI');
     var blocked = S.state === 'blocked';
@@ -458,9 +472,14 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
     var log = $('log');
     if (S.log.length) {
       log.innerHTML = '';
+      var merged = [];
       S.log.slice(-60).forEach(function (e) {
+        var last = merged[merged.length - 1];
+        if (last && last.kind === e.kind && last.text === e.text) { last.n++; last.t = e.t; } else merged.push({ kind: e.kind, text: e.text, t: e.t, n: 1 });
+      });
+      merged.forEach(function (e) {
         var txt = CS && STATIC[e.text] ? STATIC[e.text] : e.text;
-        log.appendChild(h('div', { class: e.kind, text: fmtTime(e.t) + '  ' + (e.kind === 'task' ? '▶ ' : e.kind === 'ok' ? '✔ ' : e.kind === 'err' ? '✖ ' : '') + txt }));
+        log.appendChild(h('div', { class: e.kind, text: fmtTime(e.t) + '  ' + (e.kind === 'task' ? '▶ ' : e.kind === 'ok' ? '✔ ' : e.kind === 'err' ? '✖ ' : '') + txt + (e.n > 1 ? '  ×' + e.n : '') }));
       });
       log.scrollTop = log.scrollHeight;
     }
