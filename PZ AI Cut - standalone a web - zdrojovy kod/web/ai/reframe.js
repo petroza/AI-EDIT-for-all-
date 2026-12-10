@@ -163,7 +163,7 @@ async function cameraCuts(src, a, b, fps, ah, stepS = 0.5) {
   const cv = canvas(AW, ah), SW = 64, SH = Math.round(64 * ah / AW);
   const thumb = async (t) => grayOf(await grab(src, t, cv), SW, SH);
   const step = stepS, cuts = [];
-  let pt = a + 0.04, pg = await thumb(pt);
+  let pt = a + 0.01, pg = await thumb(pt); // 1. snímek úseku – střih hned za ním (a + 0,04) se jinak neviděl (fuzz 10. 12.)
   // vzorky po kroku a navíc poslední snímek úseku (b − 0,02 s leží v něm) – jinak střih v posledním snímku klipu nikdo
   // neviděl a soused k němu přidal další snímky cizího záběru (AI tok 10. 12., test/edge-flash.js)
   const ts = [];
@@ -312,6 +312,27 @@ function extendSeqFoot(seq, clip, d) {
     if (Math.abs(clipEnd(c) - end) < 0.02) c.out += d;
   }
 }
+/** Klip jde zkrátit o kousek na kraji se sunutím následujících (ripple), jen když nic nepřesahuje přes jeho hranice:
+ *  ostatní klipy všech stop leží celé před ním nebo celé za ním; klipy přesně na jeho úseku (propojený zvuk) se zkracují s ním. */
+function canRipple(seq, clip) {
+  const a = clip.start, b = clipEnd(clip);
+  for (const kind of ['video', 'audio']) for (const tr of seq.tracks[kind]) for (const c of tr.clips) {
+    if (c === clip) continue;
+    const same = Math.abs(c.start - a) < 0.02 && Math.abs(clipEnd(c) - b) < 0.02;
+    if (!same && !(clipEnd(c) <= a + 1e-6 || c.start >= b - 1e-6)) return false;
+  }
+  return true;
+}
+/** Ořez d s na začátku (side 'head') / konci ('tail') klipu i jeho zvuku; vše za ním se posune o d dřív. Jen kousek BEZ řeči. */
+function rippleTrim(seq, clip, side, d) {
+  const a = clip.start, b = clipEnd(clip);
+  for (const kind of ['video', 'audio']) for (const tr of seq.tracks[kind]) for (const c of tr.clips) {
+    if (Math.abs(c.start - a) < 0.02 && Math.abs(clipEnd(c) - b) < 0.02) { if (side === 'head') c.in += d; else c.out -= d; }
+    else if (c.start >= b - 1e-6) c.start -= d;
+  }
+  seq.captions = (seq.captions || []).map((c) => c.start >= b - 1e-6 ? Object.assign({}, c, { start: c.start - d, end: c.end - d }) : c);
+  seq.markers = (seq.markers || []).map((mk) => (mk.time || 0) >= b - 1e-6 ? Object.assign({}, mk, { time: mk.time - d }) : mk);
+}
 /** Odstřihnout prvních d s celé sekvence (všechny stopy, titulky, značky) – zbytek jiného záběru na úplném začátku. */
 function trimSeqHead(seq, d) {
   for (const kind of ['video', 'audio']) for (const tr of seq.tracks[kind]) {
@@ -372,6 +393,9 @@ async function edgeFragments(plan, seq) {
       // a stejně kdekoli uprostřed, když soused zbytek převzít nemůže (sám má na kraji cizí záběr, je mimo plán, střih kamery
       // v prodloužení, řeč) – AI tok 10. 12.: 3 snímky moderátorky na začátku klipu za krátkým klipem
       else if (!holdInOf(e.clip) && (d0 <= 5.5 / fps || (d0 <= REPEAT_MAX / fps && await calm(e, e.clip.in + d0, d0)))) e.headRepeat = { d: d0 };
+      // delší kousek cizího záběru v pohybu (fuzz 10. 12.: 6 snímků detailu na začátku klipu): pod ním není řeč → odstřihnout
+      // i se zvukem (ticho před replikou) a zbytek posunout; s řečí pod ním to nejde, zůstane varování z kontroly
+      else if (!holdInOf(e.clip) && e.file && canRipple(seq, e.clip) && await quietHead(e.file, e.clip.in, d0)) e.rippleHead = { d: d0 };
     }
     const L = sh[sh.length - 1];
     const d1 = Math.round((L.out - L.in) * fps) / fps;
@@ -404,6 +428,7 @@ async function edgeFragments(plan, seq) {
       }
       // uprostřed sekvence, soused zbytek převzít nemůže: posledních pár snímků = zopakované snímky záběru před střihem kamery
       else if (!atSeqEnd && (d1 <= 5.5 / fps || (d1 <= REPEAT_MAX / fps && await calm(e, e.clip.out - d1 * 2, d1)))) e.footRepeat = { d: d1 };
+      else if (!atSeqEnd && e.file && canRipple(seq, e.clip) && await quietHead(e.file, e.clip.out - d1 - 0.03, d1)) e.rippleTail = { d: d1 };
     }
   }
 }
@@ -533,7 +558,7 @@ async function fixEdgeShots(app, seq, fileOf, progress = () => {}, opts = {}) {
     await edgeFragments(plan, seq);
   } finally { for (const s of srcs.values()) s.close(); }
   progress('', 1);
-  const todo = plan.filter((e) => e.lead || e.tail || e.head || e.headRepeat || e.foot || e.footExt || e.footRepeat || e.cutHead || e.cutTail);
+  const todo = plan.filter((e) => e.lead || e.tail || e.head || e.headRepeat || e.foot || e.footExt || e.footRepeat || e.cutHead || e.cutTail || e.rippleHead || e.rippleTail);
   if (opts.signal && opts.signal.cancelled) return { merged: 0 }; // most to vzdal po limitu – sekvenci už neměnit (revize #4)
   if (!todo.length) return { merged: shortEdge.length };
   p.edit('Clean up camera-cut leftovers', () => {
@@ -544,6 +569,8 @@ async function fixEdgeShots(app, seq, fileOf, progress = () => {}, opts = {}) {
       const linkedA = (c) => (c.linkId ? seq.tracks.audio.flatMap((t) => t.clips).filter((a) => a.linkId === c.linkId && Math.abs(a.start - c.start) < 0.02 && Math.abs(a.out - c.out) < 0.02) : []);
       if (e.cutHead) { for (const x of [e.clip, ...linkedA(e.clip)]) { x.in += e.cutHead.d; x.start += e.cutHead.d; } }
       if (e.cutTail) { for (const x of [e.clip, ...linkedA(e.clip)]) x.out -= e.cutTail.d; }
+      if (e.rippleHead && canRipple(seq, e.clip)) rippleTrim(seq, e.clip, 'head', e.rippleHead.d);
+      if (e.rippleTail && canRipple(seq, e.clip)) rippleTrim(seq, e.clip, 'tail', e.rippleTail.d);
       if (e.headRepeat) e.clip.holdIn = { d: e.headRepeat.d, in: e.clip.in };
       if (e.footRepeat) {
         // posledních d s obrazu = znovu předchozích d s (vlastnost klipu „hold“, ne samostatný klip – redaktorka S10: kopie
