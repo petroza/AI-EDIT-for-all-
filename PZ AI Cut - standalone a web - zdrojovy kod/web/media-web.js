@@ -99,4 +99,4 @@ function makeProxy() { return Promise.reject(new Error('Proxies are not needed i
 function run() { return Promise.reject(new Error('ffmpeg is not available in the web version.')); }
 function findTool() { return ''; }
 
-module.exports = { WEB, cfg, APP_ROOT, FFMPEG, FFPROBE, probe, isPlayable, waveform, thumbnail, exportFramePng, makeProxy, run, findTool, CACHE: '/mem/cache' };
+module.exports = { WEB, WAVE_RATE: 100, cfg, APP_ROOT, FFMPEG, FFPROBE, probe, isPlayable, waveform, thumbnail, exportFramePng, makeProxy, run, findTool, CACHE: '/mem/cache' };

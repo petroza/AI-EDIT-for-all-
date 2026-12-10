@@ -403,6 +403,25 @@ ol.guide li span { color: #c9c9d2; }
 /* ===== kolo 2: záložka Titulky (design-2 §1) ===== */
 #projectPanel.show-cap .cap-pane { display: flex; }
 #projectPanel.show-cap .proj-path, #projectPanel.show-cap .proj-search, #projectPanel.show-cap #projList, #projectPanel.show-cap .proj-foot { display: none !important; }
+#projectPanel.show-fx .proj-path, #projectPanel.show-fx .proj-search, #projectPanel.show-fx #projList, #projectPanel.show-fx .proj-foot, #projectPanel.show-fx #projPf { display: none !important; }
+.fx-pane { display: none; flex-direction: column; flex: 1; min-height: 0; }
+#projectPanel.show-fx .fx-pane { display: flex; }
+.fx-search { padding: 6px 8px; }
+.fx-search input { width: 100%; box-sizing: border-box; height: 26px; border-radius: 13px; padding: 0 10px; background: #1e1e1e; border: 1px solid #3a3a3a; color: #ddd; }
+.fx-list { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 6px; outline: none; }
+.fx-folder { display: flex; align-items: center; gap: 6px; padding: 5px 4px; cursor: pointer; color: #e6e6e6; font-weight: 600; border-radius: 3px; }
+.fx-folder:hover { background: #2c2c2c; }
+.fx-caret { width: 12px; color: #aaa; }
+.fx-ficon { color: #d9b84a; }
+.fx-n { margin-left: auto; font-weight: 400; color: #888; font-size: 11px; }
+.fx-item { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 22px; border-radius: 3px; cursor: grab; }
+.fx-item:hover { background: #2c2c2c; }
+.fx-item:active { cursor: grabbing; background: #24456b; }
+.fx-prev { flex: none; display: flex; }
+.fx-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-dur { color: #888; font-size: 11px; flex: none; }
+.fx-hint { padding: 8px 10px; color: #8d8d8d; font-size: 11.5px; line-height: 1.45; border-top: 1px solid #2e2e2e; }
+.fx-empty { padding: 12px; color: #888; }
 #tabProj { max-width: 40%; }
 .cap-list { flex: 1; min-height: 0; overflow: auto; outline: none; padding: 2px 0 8px; }
 .cap-row { display: grid; grid-template-columns: 44px 1fr 24px; gap: 8px; padding: 4px 10px 4px 7px; border-left: 3px solid transparent; min-height: 26px; box-sizing: border-box; align-items: start; }
@@ -572,3 +591,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):focus-visible, se
   .on, .sel, .active, [aria-pressed="true"], [aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   button:focus-visible, [tabindex]:focus-visible { outline: 2px solid Highlight; }
 }
+
+/* modrý rámeček aktivního panelu vždy navrch – nic (záložky, hlavička) ho nesmí překrýt ani „ukousnout“ */
+.panel.focus { border-color: transparent; }
+.panel.focus::after { content: ''; position: absolute; inset: -1px; border: 1px solid var(--accent); pointer-events: none; z-index: 30; }

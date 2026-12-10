@@ -293,6 +293,24 @@ const app = {
       setTimeout(() => { inp.focus(); inp.select(); }, 30);
     });
   },
+  /** Přechod z panelu Efekty pustý na časovou osu: id = cross | dipBlack | dipWhite | audioCross, t = čas pod kurzorem, lane = dráha pod kurzorem. */
+  applyFxAt(id, t, lane) {
+    const s = app.seq(); if (!s) { app.toast(TN.lang === 'cs' ? 'Nejdřív otevři sekvenci.' : 'Open a sequence first.', true); return; }
+    const at = E.nearestEdit(s, t);
+    const tol = Math.max(0.5, 24 / (app.timeline && app.timeline.pps ? app.timeline.pps : 100));
+    if (at === null || Math.abs(at - t) > tol) { app.toast(TN.lang === 'cs' ? 'Pusť přechod přímo na střih mezi dvěma klipy.' : 'Drop the transition right on a cut between two clips.', true); return; }
+    if (id === 'audioCross') { runCmd('audioFade', at); return; }
+    const mediaDuration = (mid) => (project.mediaById(mid) || {}).duration || Infinity;
+    const onEdge = (c) => Math.abs(c.start - at) < 1e-3 || Math.abs(clipEnd(c) - at) < 1e-3;
+    const lt = lane && lane.type === 'video' ? s.tracks.video[lane.ti] : null;
+    const tracks = lt && lt.clips.some(onEdge) ? [{ track: lane.ti }] : undefined; // dráha pod kurzorem jen když na střihu něco má, jinak všechny dráhy
+    let r;
+    app.edit(TRANS_NAMES[id], () => { r = E.applyTransitionAt(s, at, id, app.transDur, tracks, mediaDuration); });
+    if (!r) return;
+    if (!r.applied && r.noHandles) app.toast('Insufficient media: Cross Dissolve needs extra frames beyond the clip ends (handles).', true);
+    else if (!r.applied) app.toast(TN.lang === 'cs' ? 'Na tomto střihu není co prolnout.' : 'Nothing to blend at this cut.', true);
+    else app.status(`${TRANS_NAMES[id]} applied at ${U.timecode(at, s.fps)}`);
+  },
   /** Jednoduché menu na pozici: items = [[text, fn|null], '-', …] (null = nadpis bez akce). */
   popupMenu(x, y, items) {
     const ctx = $('ctxMenu');
@@ -382,6 +400,7 @@ app.editCaption = (i) => {
 app.source = createSource(app);
 app.projectPanel = createProjectPanel(app);
 app.captionList = require('./ui/caption-list').createCaptionList(app);
+app.effects = require('./ui/effects-panel').createEffectsPanel(app);
 app.transcript = require('./ui/transcript-panel').createTranscriptPanel(app);
 
 /* ======================================================= náhledy, proxy, události */
@@ -601,12 +620,13 @@ const commands = {
    *  volný kraj = roztmívání z ticha / do ticha. S výběrem oba kraje vybraných zvukových klipů, bez výběru střih nejblíž
    *  hlavě na cílových zvukových stopách. Délka = délka přechodů (jako video, výchozí 1 s). Střihač z Premiere S11: dřív
    *  6snímkové zeslabení obou konců všech klipů v okolí = propad −20 dB na střihu. */
-  audioFade() {
+  audioFade(at) {
     const s = app.seq(); if (!s) return;
+    const atT = typeof at === 'number' ? at : null; // přetažení z panelu Efekty: čas střihu, výběr klipů se ignoruje
     const d0 = app.transDur || 1;
     const dur = (c) => (project.mediaById(c.mediaId) || {}).duration || Infinity;
     const edges = [];
-    const sel = [...app.sel].map((id) => E.findClip(s, id)).filter((x) => x && x.kind === 'audio');
+    const sel = atT !== null ? [] : [...app.sel].map((id) => E.findClip(s, id)).filter((x) => x && x.kind === 'audio');
     if (sel.length) for (const f of sel) edges.push({ tr: f.trackObj, c: f.clip, side: 'in' }, { tr: f.trackObj, c: f.clip, side: 'out' });
     else {
       for (const tr of s.tracks.audio) {
@@ -614,7 +634,7 @@ const commands = {
         let best = null;
         for (const c of tr.clips) for (const side of ['in', 'out']) {
           if (c.disabled) continue;
-          const dd = Math.abs((side === 'in' ? c.start : clipEnd(c)) - s.playhead);
+          const dd = Math.abs((side === 'in' ? c.start : clipEnd(c)) - (atT !== null ? atT : s.playhead));
           if (!best || dd < best.dd - 1e-6) best = { c, side, dd };
         }
         if (best) edges.push({ tr, c: best.c, side: best.side });

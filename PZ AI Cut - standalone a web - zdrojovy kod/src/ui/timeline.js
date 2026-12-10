@@ -299,7 +299,7 @@ function createTimeline(app) {
     cv.height = H;
     cv.style.left = a + 'px';
     const g = cv.getContext('2d');
-    g.fillStyle = 'rgba(140,210,240,.9)';
+    g.fillStyle = 'rgba(226,246,255,.93)';
     const gain = Math.pow(10, (c.gainDb || 0) / 20);
     const mid = H / 2 + 6;
     for (let x = 0; x < cv.width; x++) {
@@ -829,6 +829,11 @@ function createTimeline(app) {
   area.addEventListener('dragover', (ev) => {
     ev.preventDefault();
     ev.dataTransfer.dropEffect = 'copy';
+    if (ev.dataTransfer.types.includes('text/tn-fx')) { // přechod z panelu Efekty: ukázat střih, na který dopadne
+      const s = seq(), t = Math.max(0, tAt(ev.clientX)), e = s ? E.nearestEdit(s, t) : null;
+      clearGhost(); showSnap(e !== null && Math.abs(e - t) <= Math.max(0.5, 24 / pps) ? e : null);
+      return;
+    }
     const l = dropTarget(ev);
     showGhost(ev, l);
   });
@@ -843,6 +848,8 @@ function createTimeline(app) {
     const l = dropTarget(ev);
     lanesEl.querySelectorAll('.lane.drop').forEach((x) => x.classList.remove('drop'));
     app.dragging = null;
+    const fxId = ev.dataTransfer.getData('text/tn-fx');
+    if (fxId) { app.applyFxAt(fxId, Math.max(0, tAt(ev.clientX)), l); return; }
     const insert = ev.ctrlKey;
     let at = dropAt(ev);
     const targets = {};

@@ -13,9 +13,10 @@ function createTranscriptPanel(app) {
   const panel = $('projectPanel'), pane = $('trPane'), tabP = $('tabProj'), tabT = $('tabTr'), tabState = $('trTabState'), warnEl = $('srcWarn');
 
   let active = 'project';
-  try { const v = localStorage.getItem('pzProjTab'); if (v === 'tr' || v === 'cap') active = v; } catch (e) { /* bez úložiště */ }
-  const tabC = $('tabCap');
+  try { const v = localStorage.getItem('pzProjTab'); if (v === 'tr' || v === 'cap' || v === 'fx') active = v; } catch (e) { /* bez úložiště */ }
+  const tabC = $('tabCap'), tabF = $('tabFx');
   if (tabC) tabC.addEventListener('click', () => show('cap'));
+  if (tabF) tabF.addEventListener('click', () => show('fx'));
   let autoSwitchedFor = null; // projekt, ve kterém se záložka už jednou sama přepnula
   // výběr vět: indexy a, b (souvislý úsek), kotva pro Shift+klik; inT/outT = In/Out, které nastavil klik na větu
   const sel = { mediaId: null, a: -1, b: -1, anchor: -1, inT: null, outT: null };
@@ -73,11 +74,14 @@ function createTranscriptPanel(app) {
   /* ---------- záložky ---------- */
   function show(which, focusSearch) {
     if (which === 'tr' && !asr()) which = 'project';
-    if (which !== 'tr' && which !== 'cap') which = 'project';
+    if (which !== 'tr' && which !== 'cap' && which !== 'fx') which = 'project';
     active = which;
     try { localStorage.setItem('pzProjTab', which); } catch (e) { /* bez úložiště */ }
     panel.classList.toggle('show-tr', which === 'tr');
     panel.classList.toggle('show-cap', which === 'cap');
+    panel.classList.toggle('show-fx', which === 'fx');
+    if (tabF) tabF.classList.toggle('on', which === 'fx');
+    if (which === 'fx' && app.effects) app.effects.render();
     tabP.classList.toggle('on', which === 'project');
     tabT.classList.toggle('on', which === 'tr');
     if (tabC) tabC.classList.toggle('on', which === 'cap');
