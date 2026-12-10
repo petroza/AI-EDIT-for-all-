@@ -178,6 +178,31 @@ async function cameraCuts(src, a, b, fps, ah, stepS = 0.5) {
         const mid = (lo + hi) / 2, gm = await thumb(mid);
         if (meanDiff(glo, gm) > 16) hi = mid; else { lo = mid; glo = gm; }
       }
+      // adaptivní potvrzení (jako AdaptiveDetector v PySceneDetect): skutečný střih je ostrý skok mezi dvěma sousedními snímky
+      // a okolní snímky se mezi sebou hýbou výrazně míň. Rychlý pohyb (taneční záběry, reportážní střih rukou) má velké rozdíly
+      // všude – tam se „střih“ nehlásí (ČT24 Interview: 8–10 po snímku, skutečný střih 40+)
+      const gh = await thumb(hi);
+      const dCut = meanDiff(glo, gh);
+      let ctx = 0;
+      try {
+        if (lo - 1 / fps > a - 1e-6) ctx = Math.max(ctx, meanDiff(await thumb(lo - 1 / fps), glo));
+        if (hi + 1 / fps < b + 0.5) ctx = Math.max(ctx, meanDiff(gh, await thumb(hi + 1 / fps)));
+      } catch (e) { /* konec souboru – bez okolí */ }
+      if (dCut <= 16 || dCut < 2.2 * Math.max(ctx, 3)) {
+        // půlení v pohybu zabloudí (rozdíl vůči glo roste i bez střihu) – projít snímky mezi vzorky po jednom a vzít nejostřejší skok
+        const n = Math.max(2, Math.round((t - pt) * fps));
+        const gs = [pg];
+        for (let k = 1; k <= n; k++) gs.push(k === n ? g : await thumb(pt + k / fps));
+        const dd = gs.slice(1).map((x, i) => meanDiff(gs[i], x));
+        let kb = 0; dd.forEach((v, i) => { if (v > dd[kb]) kb = i; });
+        const near = Math.max(dd[kb - 1] || 0, dd[kb + 1] || 0, 3);
+        if (dd[kb] > 16 && dd[kb] >= 2.2 * near) {
+          const tk = pt + (kb + 1) / fps; // snímek za skokem
+          let f1 = tk; try { const f = await src.frameAt(tk); f1 = f.timestamp / 1e6; f.close(); } catch (e) { /* bez zaokrouhlení */ }
+          cuts.push(f1);
+        }
+        pt = t; pg = g; continue;
+      }
       // začátek snímku, který v čase hi je vidět (hi leží uvnitř prvního snímku nového záběru): bez zaokrouhlení dolů se řez
       // posunul na další hranici snímku a první snímek nového záběru dostal výřez starého (kolo 7: 6 z 9 střihů o snímek pozdě)
       let f0 = hi;
@@ -365,7 +390,7 @@ async function edgeFragments(plan, seq) {
     const a = await thumb(e, t), b = await thumb(e, t + d / 2), c = await thumb(e, t + d - 0.04);
     return Math.max(meanDiff(a, b), meanDiff(a, c), meanDiff(b, c)) <= 5;
   };
-  const REPEAT_MAX = 12.5; // snímků; do 5,5 vždy, do 12,5 jen v klidném záběru
+  const HOLD_S = 0.22, REPEAT_MAX_S = 0.5; // sekundy (ne snímky – 50 fps by jinak dostalo poloviční limit): do 0,22 s vždy, do 0,5 s jen v klidném záběru
   const fps0 = fps;
   const shortFirst = (q) => q.shots.length > 1 && Math.round((q.shots[0].out - q.shots[0].in) * fps0) / fps0 < MIN_SHOT;
   const shortLast = (q) => { const s = q.shots; return s.length > 1 && Math.round((s[s.length - 1].out - s[s.length - 1].in) * fps0) / fps0 < MIN_SHOT; };
@@ -378,7 +403,7 @@ async function edgeFragments(plan, seq) {
       const prevReal = e.track.clips.find((c) => c !== e.clip && Math.abs(clipEnd(c) - e.clip.start) < tol); // i mimo plán (revize #6)
       // obraz předchozího záběru by běžel pod začátkem nové repliky – jen když tam není řeč, nebo jde o ≤ 3 snímky
       // (kolo 8, kontrolor: 0,27 s řeči „Takže“ pod cizími rty)
-      const lipsOk = (d) => d <= 5.5 / fps || !e.file ? true : quietHead(e.file, e.clip.in, d); // ≤ 5 snímků: bleskající záběr je horší než obraz o zlomek s napřed (AI tok S2: 4 snímky celku)
+      const lipsOk = (d) => d <= HOLD_S || !e.file ? true : quietHead(e.file, e.clip.in, d); // ≤ 5 snímků: bleskající záběr je horší než obraz o zlomek s napřed (AI tok S2: 4 snímky celku)
       // b-roll na vyšší stopě bez souseda (kontrolor S5: 7 snímků celku na začátku klipu na V2): zbytek odstřihnout,
       // pod ním je vidět spodní stopa
       const ti0 = seq.tracks.video.indexOf(e.track);
@@ -392,7 +417,7 @@ async function edgeFragments(plan, seq) {
       // jako zopakovaný konec; jen ≤ 5 snímků (AI tok S11: upoutávka z panelu začínala 3 snímky celku)
       // a stejně kdekoli uprostřed, když soused zbytek převzít nemůže (sám má na kraji cizí záběr, je mimo plán, střih kamery
       // v prodloužení, řeč) – AI tok 10. 12.: 3 snímky moderátorky na začátku klipu za krátkým klipem
-      else if (!holdInOf(e.clip) && (d0 <= 5.5 / fps || (d0 <= REPEAT_MAX / fps && await calm(e, e.clip.in + d0, d0)))) e.headRepeat = { d: d0 };
+      else if (!holdInOf(e.clip) && (d0 <= HOLD_S || (d0 <= REPEAT_MAX_S && await calm(e, e.clip.in + d0, d0)))) e.headRepeat = { d: d0 };
       // delší kousek cizího záběru v pohybu (fuzz 10. 12.: 6 snímků detailu na začátku klipu): pod ním není řeč → odstřihnout
       // i se zvukem (ticho před replikou) a zbytek posunout; s řečí pod ním to nejde, zůstane varování z kontroly
       else if (!holdInOf(e.clip) && e.file && canRipple(seq, e.clip) && await quietHead(e.file, e.clip.in, d0)) e.rippleHead = { d: d0 };
@@ -403,7 +428,7 @@ async function edgeFragments(plan, seq) {
     if (d1 > 0 && d1 < MIN_SHOT && !holdOf(e.clip) && !((e.lead || e.head || e.headRepeat || e.cutHead) && sh.length < 3)) {
       const end = clipEnd(e.clip);
       const next = plan.find((q) => q !== e && q.track === e.track && Math.abs(q.clip.start - end) < tol);
-      const lipsT = d1 <= 5.5 / fps || !e.file ? true : await quietHead(e.file, e.clip.out - d1 - 0.03, d1);
+      const lipsT = d1 <= HOLD_S || !e.file ? true : await quietHead(e.file, e.clip.out - d1 - 0.03, d1);
       const ti1 = seq.tracks.video.indexOf(e.track);
       const nextReal = e.track.clips.find((c) => c !== e.clip && Math.abs(c.start - end) < tol); // i mimo plán (revize #6)
       // úplný konec = za klipem nic na žádné stopě (ne podle plánu – s `only` nebo krátkými klipy plán není úplný, revize #5)
@@ -423,11 +448,11 @@ async function edgeFragments(plan, seq) {
               && !(await cameraCuts(e.src, e.clip.out, e.clip.out + ext + 0.04, fps, e.ah, 0.1)).length) e.footExt = { ext };
           // řeč pokračuje i za slovem (prodloužit nejde): posledních pár snímků obrazu = zopakované poslední snímky záběru
           // před střihem kamery (jako krátké zastavení obrazu); zvuk beze změny. Jen ≤ 5 snímků – delší by bylo vidět.
-          else if (d1 <= 5.5 / fps) e.footRepeat = { d: d1 };
+          else if (d1 <= HOLD_S) e.footRepeat = { d: d1 };
         }
       }
       // uprostřed sekvence, soused zbytek převzít nemůže: posledních pár snímků = zopakované snímky záběru před střihem kamery
-      else if (!atSeqEnd && (d1 <= 5.5 / fps || (d1 <= REPEAT_MAX / fps && await calm(e, e.clip.out - d1 * 2, d1)))) e.footRepeat = { d: d1 };
+      else if (!atSeqEnd && (d1 <= HOLD_S || (d1 <= REPEAT_MAX_S && await calm(e, e.clip.out - d1 * 2, d1)))) e.footRepeat = { d: d1 };
       else if (!atSeqEnd && e.file && canRipple(seq, e.clip) && await quietHead(e.file, e.clip.out - d1 - 0.03, d1)) e.rippleTail = { d: d1 };
     }
   }
@@ -614,7 +639,11 @@ async function verifyEdges(app, seq, fileOf) {
         }
         // posloupnost „snímky stejného záběru“: střih kamery blízko začátku = první záběr kratší než MIN_SHOT
         const cutsAt = [];
-        for (const f of idx) if (g.has(f - 1) && meanDiff(g.get(f - 1), g.get(f)) > 16) cutsAt.push(f);
+        const dif = (x, y) => (g.has(x) && g.has(y) ? meanDiff(g.get(x), g.get(y)) : 0);
+        // střih = ostrý skok mezi dvěma snímky a v okolí klid (rychlý pohyb v záběru střih není – viz cameraCuts)
+        // šev zopakovaného začátku / konce (holdIn / hold) je skok zpět v témže záběru, ne střih kamery
+        const seams = new Set([holdInOf(c) ? Math.round(holdInOf(c) * fps) : -1, holdOf(c) ? n - Math.round(holdOf(c) * fps) : -1]);
+        for (const f of idx) { if (seams.has(f)) continue; const d = dif(f - 1, f); if (d > 16 && d >= 2.2 * Math.max(dif(f - 2, f - 1), dif(f, f + 1), 3)) cutsAt.push(f); }
         for (const f of cutsAt) {
           if (f < minF && f < n - 1) problems.push({ track: ti, clip: ci + 1, t: c.start + f / fps, frames: f, side: 'start' });
           else if (n - f < minF) problems.push({ track: ti, clip: ci + 1, t: c.start + f / fps, frames: n - f, side: 'end' });
@@ -626,4 +655,4 @@ async function verifyEdges(app, seq, fileOf) {
 }
 const vSrc = require('../../src/core/model').vSrc;
 
-module.exports = { reframeSequence, reframeCopy, fixEdgeShots, verifyEdges, FsFile, facesIn, detector, shotTarget };
+module.exports = { reframeSequence, reframeCopy, fixEdgeShots, verifyEdges, cameraCuts, FsFile, facesIn, detector, shotTarget };

@@ -30,7 +30,7 @@ const shotAt = (t) => SHOTS.findIndex(([a, b]) => t >= a - 1e-6 && t < b - 1e-6)
 
 function makeMedia() {
   if (fs.existsSync(MEDIA)) return;
-  const v = SHOTS.map(([a, b, c], i) => `color=c=${c}:s=320x180:r=25:d=${(b - a).toFixed(2)},noise=alls=30:allf=t[v${i}]`).join(';');
+  const v = SHOTS.map(([a, b, c], i) => `color=c=${c}:s=320x180:r=25:d=${(b - a).toFixed(2)},noise=alls=12:allf=t[v${i}]`).join(';');
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-filter_complex', `${v};[v0][v1][v2]concat=n=3:v=1:a=0,format=yuv420p[v]`,
     '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=48000:duration=12', '-map', '[v]', '-map', '0:a', '-c:v', 'libx264', '-g', '50', '-c:a', 'aac', '-shortest', MEDIA]);
 }
