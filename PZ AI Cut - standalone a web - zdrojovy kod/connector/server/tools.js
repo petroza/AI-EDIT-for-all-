@@ -36,6 +36,7 @@ const TOOLS = [
   },
   {
     name: 'build_sequence_from_transcript',
+    timeoutMs: 300000, // dlouhý zdroj + 9:16 + titulky: 2 min nestačily (10. 12.: 92 s + 2 s + 28 s)
     description: 'Create a NEW sequence from chosen transcript sentences, in the given order (the original stays untouched). Cuts are placed in the pauses between words automatically – never inside a word. A pick is a sentence id, or {id, fromWord, toWord} to use only part of a sentence. Returns the new sequence name, duration and warnings (e.g. a pick that cuts a sentence that continues).',
     inputSchema: S({ source: str('Media id or file name'), picks: { type: 'array', items: pick, description: 'Sentence ids in the order they should play' }, name: str('Short descriptive name of the new sequence, e.g. "Teaser Reels 20s" (the user sees it in the editor)'), format: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:5'], description: 'Frame format. 9:16 / 1:1 / 4:5 are reframed to the face of the person on screen (the speaker in a wide shot; camera cuts inside a clip are split).' }, captions: { type: 'boolean', description: 'Also add captions from the transcript' } }, ['picks']),
   },
@@ -61,6 +62,7 @@ const TOOLS = [
   },
   {
     name: 'add_captions',
+    timeoutMs: 240000,
     description: 'Add captions to a sequence from the transcripts of its clips (only after the edit is finished – later edits would shift them). Replaces existing captions of that sequence.',
     inputSchema: S({ name: str('Sequence name or id (default active)'), maxChars: { type: 'integer', description: 'Max characters per line (default: the caption style chosen in the panel; lines never exceed the frame width)' }, lines: { type: 'integer', description: 'Lines per caption, 1–3 (default: the style chosen in the panel, usually 2)' }, highlight: { type: 'boolean', description: 'Highlight the word being spoken (yellow, karaoke style – popular on Reels/TikTok)' } }),
   },

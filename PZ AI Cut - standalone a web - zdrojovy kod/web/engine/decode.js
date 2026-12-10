@@ -5,6 +5,27 @@
  *   audioPeaks(...)          – průběh zvuku pro časovou osu (100 hodnot / s, logaritmicky jako desktop) */
 const { openMp4, SampleReader, sampleAt } = require('./mp4');
 
+/* Karta na pozadí (AI pracuje z panelu, uživatel je v jiném okně): Chrome po 5 min skrytí pouští řetězené setTimeout jen
+ * jednou za minutu (intensive throttling). Čekání na dekodér proto stojí na jeho událostech (dequeue, výstup), ne na
+ * časovači – jinak build upoutávky trval 92 s až přes hodinu (AI tok 10. 12.: konektor to po 120 s vzdal a sekvence se
+ * objevila o hodinu později). */
+function onDequeue(dec, fn) {
+  if (!dec || typeof dec.addEventListener !== 'function' || !('ondequeue' in dec)) return () => {};
+  dec.addEventListener('dequeue', fn);
+  return () => dec.removeEventListener('dequeue', fn);
+}
+/** Počkat, až ve frontě dekodéru zbude nejvýš max kusů (událost dequeue; bez ní krátký časovač). */
+function drained(dec, max) {
+  if (dec.decodeQueueSize <= max) return Promise.resolve();
+  return new Promise((resolve) => {
+    let off = () => {};
+    const done = () => { if (dec.state === 'closed' || dec.decodeQueueSize <= max) { off(); clearTimeout(tm); resolve(); } };
+    off = onDequeue(dec, done);
+    // pojistka (starší prohlížeč bez dequeue, zavřený dekodér): na popředí 5 ms, na pozadí může trvat déle
+    const tm = setTimeout(() => { off(); resolve(); }, 'ondequeue' in dec ? 1000 : 5);
+  });
+}
+
 class VideoSource {
   constructor(file, track) {
     this.file = file; this.t = track; this.reader = new SampleReader(file, 16 << 20);
@@ -25,6 +46,7 @@ class VideoSource {
       output: (f) => { this.queue.push(f); this.queue.sort((a, b) => a.timestamp - b.timestamp); this.wake(); },
       error: (e) => { this.err = e; this.wake(); },
     });
+    onDequeue(this.dec, () => this.wake()); // probudit i bez časovače (karta na pozadí)
     this.dec.configure({ codec: this.t.codec, codedWidth: this.t.width, codedHeight: this.t.height, description: this.t.description, hardwareAcceleration: 'no-preference' });
     this.feed = fromIndex;
     this.flushed = false;
@@ -127,7 +149,7 @@ async function decodePackets(file, tr, i0, i1, onData) {
     if (err) throw err;
     const data = await reader.read(S.offset[i], S.size[i]);
     dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(S.pts[i] * 1e6), duration: Math.round(S.dur[i] * 1e6), data }));
-    if (dec.decodeQueueSize > 64) await new Promise((r) => setTimeout(r, 0));
+    if (dec.decodeQueueSize > 64) await drained(dec, 32);
   }
   await dec.flush();
   dec.close();

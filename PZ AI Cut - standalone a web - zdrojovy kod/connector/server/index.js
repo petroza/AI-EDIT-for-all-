@@ -11,7 +11,7 @@
 const http = require('http');
 const { TOOLS, INSTRUCTIONS } = require('./tools');
 
-const VERSION = '1.4.2';
+const VERSION = '1.4.3';
 // 10 portů: Claude Desktop běží i ve 2 instancích (chat + agent), k tomu každá relace Claude Code a Codex – 3 nestačily
 const PORTS = [7895, 7896, 7897, 7898, 7899, 7900, 7901, 7902, 7903, 7904];
 const ORIGINS_ALL = [
@@ -95,7 +95,11 @@ function callWeb(tool, args, timeoutMs) {
       sentTab.delete(id);
       const i = queue.findIndex((j) => j.id === id);
       if (i >= 0) queue.splice(i, 1);
-      resolve({ ok: false, error: 'The PZ AI Cut page did not answer in time. Is it still open in Chrome?' });
+      // úlohu si stránka už vzala = pořád na ní pracuje (AI tok 10. 12.: build doběhl až po limitu a AI ho postavila znovu
+      // → duplicitní sekvence); jen nevyzvednutá úloha znamená, že stránka neodpovídá
+      resolve({ ok: false, error: i >= 0
+        ? 'The PZ AI Cut page did not answer in time. Is it still open in Chrome?'
+        : 'The PZ AI Cut page is still working on this (it took longer than ' + Math.round(timeoutMs / 1000) + ' s). Do NOT repeat the call – it would create a duplicate. Wait a minute, then check the result with editor_status.' });
     }, timeoutMs);
     pending.set(id, { resolve, timer });
     queue.push({ id, tool, args });
