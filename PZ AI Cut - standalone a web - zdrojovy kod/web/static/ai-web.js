@@ -205,12 +205,8 @@ try { document.documentElement.lang = parent.TN && parent.TN.lang === 'cs' ? 'cs
   }
 
   var QUICK = [
-    { en: 'Soundbite', cs: 'Výrok', dur: '20', fmt: '', p: { en: 'Find the strongest soundbite of the guest: one complete thought that stands on its own, without the host. Make it a new sequence.', cs: 'Najdi nejsilnější výrok hosta: jednu celou myšlenku, která obstojí sama o sobě, bez moderátora. Udělej z ní novou sekvenci.' } },
-    { en: 'Teaser', cs: 'Upoutávka', dur: '20', fmt: '9:16', p: { en: 'Make a news-style teaser: 2–4 short strong beats, a hook right at the start, tension at the end. New sequence with captions and a short headline at the top.', cs: 'Udělej upoutávku ve stylu zpravodajství: 2–4 krátké silné údery, hák hned na začátku, napětí na konec. Nová sekvence s titulky a krátkým nadpisem nahoře.' } },
     { en: 'Socials', cs: 'Socky', auto: true },
-    { en: 'Short version', cs: 'Zkrácená verze', dur: '180', fmt: '', p: { en: 'Make a short version of the interview: the most interesting thoughts in the original order, the host\'s questions only where needed. Remove slips and repetitions.', cs: 'Udělej zkrácenou verzi rozhovoru: nejzajímavější myšlenky v původním pořadí, otázky moderátora jen tam, kde jsou potřeba. Vyhoď přeřeknutí a opakování.' } },
-    { en: 'Captions', cs: 'Titulky', dur: '', fmt: '', keep: true, p: { en: 'Add captions to the active sequence (transcribe its media first if needed).', cs: 'Přidej titulky do aktivní sekvence (když chybí přepis, nejdřív ho udělej).' } },
-    { en: 'All social formats', cs: 'Všechny formáty', dur: '', fmt: '', keep: true, p: { en: 'Make 9:16, 4:5 and 1:1 versions of the active sequence (reframe_sequence) with a short headline at the top.', cs: 'Z aktivní sekvence udělej verze 9:16, 4:5 a 1:1 (reframe_sequence) a dej na ně krátký nadpis nahoře.' } },
+    { en: 'Teaser', cs: 'Upoutávka', dur: '20', fmt: '9:16', p: { en: 'Make a news-style teaser: 2–4 short strong beats, a hook right at the start, tension at the end. New sequence with captions and a short headline at the top.', cs: 'Udělej upoutávku ve stylu zpravodajství: 2–4 krátké silné údery, hák hned na začátku, napětí na konec. Nová sekvence s titulky a krátkým nadpisem nahoře.' } },
   ];
 
   /* ---------------- stavba panelu ---------------- */

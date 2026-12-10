@@ -52,7 +52,7 @@ Webová verze střižny PZ AI Cut: https://pz-ai-cut.pages.dev (Google Chrome / 
 - **Karaoke titulky:** styl `highlight` (okno Text v obraze, nástroj AI `add_captions highlight`) – vyslovované slovo
   žlutě; časy slov `caption.ws` z přepisu (jinak odhad podle znaků). Náhled, webový export i desktop (ASS, událost na slovo).
 - **Soubor → Exportovat verze pro sítě:** 9x16 / 4x5 / 1x1 téže sekvence do jedné složky (web: showDirectoryPicker).
-- **Nápověda → Jak na video pro sítě:** postup v 6 krocích. AI panel: rychlé akce Všechny formáty a Socky (automat bez AI: z otevřené sekvence 9:16, 4:5 a 1:1, každé s titulky z přepisu, původní zůstává).
+- **Nápověda → Jak na video pro sítě:** postup v 6 krocích. AI panel: rychlé akce jen Socky a Upoutávka (automat bez AI: z otevřené sekvence 9:16, 4:5 a 1:1, každé s titulky z přepisu, původní zůstává).
 - **Přehrávání v problémových GOP:** web i desktop podkládají přesné snímky z WebCodecs i při přehrávání (`web/ai/stillframes.js`).
 - **Ne-IDR I-snímky (TN MP4):** při střihu kamery má soubor I-snímek, který stss vydává za klíčový. ffmpeg
   `-ss` před `-i` i Chrome `<video>` po skoku do takového GOP ukazují zastaralý obraz až do dalšího IDR. Řešení:
