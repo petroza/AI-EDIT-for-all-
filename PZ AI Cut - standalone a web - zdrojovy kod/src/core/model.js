@@ -93,6 +93,9 @@ class Project {
     this.openSequenceIds = [];
     // opravy přepisu z titulků: { [mediaId]: [{ s, e, text }] } – úsek zdroje → správný text (součást kroku Zpět)
     this.asrFixes = {};
+    // složky v panelu Projekt: bins = [{ id, name, parent }], položky (média, sekvence) mají pole bin; curBin = otevřená složka (neukládá se)
+    this.bins = [];
+    this.curBin = null;
     this.dirty = false;
     this.history = [];
     this.future = [];
@@ -111,7 +114,7 @@ class Project {
   addMedia(info) {
     const ex = this.mediaByPath(info.path);
     if (ex) { Object.assign(ex, info, { id: ex.id }); this.emit('media'); return ex; }
-    const m = Object.assign({ id: uid('m') }, info);
+    const m = Object.assign({ id: uid('m'), bin: this.curBin || null }, info);
     this.media.push(m);
     this.dirty = true;
     this.emit('media');
@@ -132,6 +135,7 @@ class Project {
   }
   activeSequence() { return this.sequences.find((s) => s.id === this.activeSequenceId) || null; }
   addSequence(seq, activate = true) {
+    if (seq.bin === undefined) seq.bin = this.curBin || null; // nová sekvence vznikne v otevřené složce
     this.sequences.push(seq);
     if (activate) this.openSequence(seq.id);
     this.dirty = true;
@@ -224,13 +228,59 @@ class Project {
     return f.label;
   }
 
+  /* ---------- složky (bins) ---------- */
+  binById(id) { return id ? this.bins.find((b) => b.id === id) || null : null; }
+  /** Cesta od kořene ke složce (pole složek). */
+  binPath(id) { const out = []; let b = this.binById(id), n = 0; while (b && n++ < 64) { out.unshift(b); b = this.binById(b.parent); } return out; }
+  uniqueBinName(name, parent) {
+    const used = new Set(this.bins.filter((b) => (b.parent || null) === (parent || null)).map((b) => b.name.toLowerCase()));
+    if (!used.has(name.toLowerCase())) return name;
+    for (let i = 2; ; i++) if (!used.has((name + ' ' + i).toLowerCase())) return name + ' ' + i;
+  }
+  addBin(name, parent = null) {
+    const n = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!n) return null;
+    const b = { id: uid('b'), name: this.uniqueBinName(n, parent), parent: this.binById(parent) ? parent : null };
+    this.bins.push(b); this.dirty = true; this.emit('media'); return b;
+  }
+  renameBin(id, name) {
+    const b = this.binById(id), n = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!b || !n || n === b.name) return false;
+    b.name = this.uniqueBinName(n, b.parent); this.dirty = true; this.emit('media'); return true;
+  }
+  /** Smaže složku; všechno v ní (podsložky, média, sekvence) se přesune o úroveň výš – nic se neztratí. */
+  deleteBin(id) {
+    const b = this.binById(id);
+    if (!b) return false;
+    const up = this.binById(b.parent) ? b.parent : null;
+    for (const x of this.bins) if (x.parent === id) x.parent = up;
+    for (const x of this.media) if (x.bin === id) x.bin = up;
+    for (const x of this.sequences) if (x.bin === id) x.bin = up;
+    this.bins = this.bins.filter((x) => x !== b);
+    if (this.curBin === id) this.curBin = up;
+    this.dirty = true; this.emit('media'); return true;
+  }
+  /** type: 'media' | 'seq' | 'bin'; binId = cíl (null = kořen). Složku nejde přesunout do sebe ani do své podsložky. */
+  moveItem(type, id, binId) {
+    const to = this.binById(binId) ? binId : null;
+    if (type === 'bin') {
+      const b = this.binById(id);
+      if (!b || (b.parent || null) === to) return false;
+      if (to && this.binPath(to).some((x) => x.id === id)) return false;
+      const nm = this.uniqueBinName(b.name, to); b.parent = to; b.name = nm; this.dirty = true; this.emit('media'); return true;
+    }
+    const x = type === 'seq' ? this.seqById(id) : this.mediaById(id);
+    if (!x || (x.bin || null) === to) return false;
+    x.bin = to; this.dirty = true; this.emit('media'); return true;
+  }
+
   /* ---------- uložení ---------- */
   toJSON() {
     return {
       app: 'PZ AI Cut Standalone', version: 1, name: this.name,
       media: this.media.map((m) => ({ ...m, proxyJob: undefined })),
       sequences: this.sequences, activeSequenceId: this.activeSequenceId, openSequenceIds: this.openSequenceIds,
-      asrFixes: this.asrFixes,
+      asrFixes: this.asrFixes, bins: this.bins,
     };
   }
   load(data, filePath) {
@@ -247,6 +297,8 @@ class Project {
     this.activeSequenceId = data.activeSequenceId || (this.sequences[0] && this.sequences[0].id) || null;
     this.openSequenceIds = data.openSequenceIds || (this.activeSequenceId ? [this.activeSequenceId] : []);
     this.asrFixes = data.asrFixes || {};
+    this.bins = data.bins || [];
+    this.curBin = null;
     this.history = [];
     this.future = [];
     this.dirty = false;

@@ -81,6 +81,7 @@
         <section id="projectPanel" class="panel" data-panel="project">
           <div class="panel-head ptab proj-tabs"><button class="ptab-btn on" id="tabProj"><span class="ptitle">Project:</span> <span id="projName2" class="psub">Untitled</span></button><button class="ptab-btn" id="tabTr" style="display:none"><span class="ptitle">Transcript</span> <span id="trTabState" class="tr-tabstate"></span></button><button class="ptab-btn" id="tabCap"><span class="ptitle">Captions</span></button><span class="spacer"></span><span class="tab-menu" id="projMenu">≡</span></div>
           <div class="proj-path" id="projPath">Untitled</div>
+          <div class="proj-path proj-crumb" id="projCrumb" hidden></div>
           <div class="proj-search"><span class="si" data-icon="search"></span><input id="projSearch" placeholder="Search"><span id="projCount" class="psub"></span></div>
           <div id="projList" class="proj-list icons" tabindex="0"></div><div id="projPf" class="pf-line" hidden></div>
           <div class="panel-foot proj-foot">
@@ -89,6 +90,7 @@
             <input type="range" id="thumbSize" min="70" max="260" value="120" title="Adjust the size of icons and thumbnails">
             <span class="spacer"></span>
             <button class="pf" id="btnImport" data-icon="importI" title="Import (Ctrl+I) – or drag files here"></button>
+            <button class="pf" id="btnNewBin" data-icon="newBin" title="New Folder"></button>
             <button class="pf" id="btnNewSeq" data-icon="newItem" title="New Item: Sequence (Ctrl+N)"></button>
             <button class="pf" id="btnDelItem" data-icon="trash" title="Clear (remove the selected item)"></button>
           </div>

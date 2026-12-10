@@ -281,6 +281,18 @@ const app = {
   },
 
   contextMenu(x, y, kind) { showContextMenu(x, y, kind); },
+  /** Malé okno s jedním textovým polem (název složky…): cb(text) po OK; prázdný text se ignoruje. */
+  promptName(title, value, cb) {
+    const cs = window.TN && window.TN.lang === 'cs', q = (t) => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    openModal(`<h2>${q(title)}</h2><div class="row"><input type="text" id="pnIn" maxlength="80" value="${q(value || '')}"></div>
+      <div class="btns"><button id="pnNo">${cs ? 'Zrušit' : 'Cancel'}</button><button class="primary" id="pnOk">OK</button></div>`, (b) => {
+      const inp = b.querySelector('#pnIn');
+      const ok = () => { const v = inp.value.trim(); closeModal(); if (v) cb(v); };
+      b.querySelector('#pnNo').onclick = closeModal; b.querySelector('#pnOk').onclick = ok;
+      inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+      setTimeout(() => { inp.focus(); inp.select(); }, 30);
+    });
+  },
   /** Jednoduché menu na pozici: items = [[text, fn|null], '-', …] (null = nadpis bez akce). */
   popupMenu(x, y, items) {
     const ctx = $('ctxMenu');
@@ -1107,6 +1119,7 @@ function showContextMenu(x, y, kind) {
       ['Append to Active Sequence', () => { const s2 = app.seq(); app.dropMedia(m, 0, m.duration, s2 ? seqDuration(s2) : 0, false, {}); }, ''],
       '-',
       ...(media.WEB ? [] : [['Reveal in Explorer', () => ipcRenderer.invoke('reveal', m.path), '']]),
+      ...(project.bins.length ? [['Move to Folder…', () => app.projectPanel.moveMenu('media', m.id), '']] : []),
       ['Remove From Project', () => deleteProjectItem(), ''],
     ];
   } else if (kind === 'projSeq') {
@@ -1116,6 +1129,7 @@ function showContextMenu(x, y, kind) {
       ['Open in Timeline', () => app.openSequence(sq.id), ''],
       ['Rename…', () => renameSeq(sq), ''],
       ['Duplicate', () => duplicateSeq(sq), ''],
+      ...(project.bins.length ? [['Move to Folder…', () => app.projectPanel.moveMenu('seq', sq.id), '']] : []),
       ['Sequence Settings…', () => seqDialog(sq), ''],
       '-',
       ['Delete Sequence', () => deleteProjectItem(), ''],
@@ -1418,7 +1432,8 @@ function duplicateSeq(sq) {
 }
 async function deleteProjectItem() {
   const sel = app.projectPanel.selected;
-  if (!sel) return;
+  if (!sel || sel.type === 'up') return;
+  if (sel.type === 'bin') { project.deleteBin(sel.id); app.projectPanel.clearSelection(); return; }
   if (sel.type === 'seq') {
     const sq = project.sequences.find((q) => q.id === sel.id);
     if (!sq) return;

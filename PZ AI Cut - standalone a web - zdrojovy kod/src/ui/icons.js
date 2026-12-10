@@ -12,7 +12,8 @@ module.exports = {
   hand: S('<path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 9V3.5a1.2 1.2 0 0 1 2.4 0V9M11.8 9V4.5a1.2 1.2 0 0 1 2.4 0V10M14.2 10V7a1.2 1.2 0 0 1 2.4 0v5c0 3.5-2.4 6-5.6 6-2.6 0-4.2-1.4-5.4-3.4L3.3 10.8a1.2 1.2 0 0 1 2-1.3L7 12"/>'),
   zoom: S('<circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2 17 17"/><path d="M6.5 8.5h4M8.5 6.5v4"/>'),
   type: S('<path d="M4 4.5h12M10 4.5v12M7.5 16.5h5"/>'),
-  snap: S('<path d="M5 3v7a5 5 0 0 0 10 0V3"/><path d="M5 6h3M12 6h3" stroke-width="2.2"/>'),
+  // podkovový magnet: tělo v barvě tlačítka, světlé špičky, jiskřičky přitažlivosti nad nimi
+  snap: S('<path d="M5.6 7.2v3.4a4.4 4.4 0 0 0 8.8 0V7.2" stroke-width="3.6" stroke-linecap="butt"/><path d="M5.6 4v3.2M14.4 4v3.2" stroke="#f1f2f8" stroke-width="3.6" stroke-linecap="butt"/><path d="M2.4 2.6l1.3 1.3M17.6 2.6l-1.3 1.3M10 .9v1.8" stroke-width="1.3"/>'),
   linked: S('<path d="M8.5 11.5a3 3 0 0 0 4.2 0l2.8-2.8a3 3 0 0 0-4.2-4.2l-1 1"/><path d="M11.5 8.5a3 3 0 0 0-4.2 0l-2.8 2.8a3 3 0 0 0 4.2 4.2l1-1"/>'),
   nest: S('<rect x="3" y="4" width="14" height="12" rx="1.5"/><rect x="6.5" y="7.5" width="7" height="5" rx="1"/>'),
   marker: S('<path d="M6 3h8v9l-4 4-4-4z" fill="currentColor" stroke="none"/>'),
@@ -51,5 +52,12 @@ module.exports = {
   search: S('<circle cx="8.5" cy="8.5" r="4.5"/><path d="M12 12l4.5 4.5"/>'),
   seqBadge: S('<rect x="2.5" y="5" width="15" height="10" rx="1"/><path d="M5 8h6M5 12h9" stroke-width="2"/>'),
   vidBadge: S('<rect x="3" y="5" width="10" height="10" rx="1"/><path d="M13 8.5l4-2v7l-4-2z"/>'),
+  // velké ikony do náhledů v panelu Projekt (kde není obrázek): video, sekvence, zvuk
+  vidBig: S('<rect x="2.5" y="4" width="15" height="12" rx="2.2"/><path d="M5.2 4v12M14.8 4v12" stroke-width="1" opacity=".45"/><path d="M8.6 7.3v5.4l4.2-2.7z" fill="currentColor" stroke="none"/>', '0 0 20 20'),
+  seqBig: S('<rect x="2.5" y="3.5" width="15" height="13" rx="2"/><rect x="5" y="6.4" width="6.5" height="2.4" rx=".7" fill="currentColor" stroke="none"/><rect x="8.5" y="11.2" width="6.5" height="2.4" rx=".7" fill="currentColor" stroke="none"/>', '0 0 20 20'),
+  audBig: S('<path d="M3.5 8.5v3M6.5 6v8M9.5 3.8v12.4M12.5 6.5v7M15.5 8.5v3" stroke-width="2"/>', '0 0 20 20'),
+  folderBig: S('<path d="M2.5 6.2a1.7 1.7 0 0 1 1.7-1.7h3.6l1.7 2h6.3a1.7 1.7 0 0 1 1.7 1.7v6.1a1.7 1.7 0 0 1-1.7 1.7H4.2a1.7 1.7 0 0 1-1.7-1.7z" fill="currentColor" fill-opacity=".22"/>', '0 0 20 20'),
+  upBig: S('<path d="M10 15.5V5M5.6 9.4 10 5l4.4 4.4" stroke-width="2"/>', '0 0 20 20'),
+  newBin: S('<path d="M2.5 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.5 1.8h5.8A1.5 1.5 0 0 1 16 7.8v6.7A1.5 1.5 0 0 1 14.5 16H4a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M9.3 8.6v5M6.8 11.1h5"/>'),
   audBadge: S('<path d="M4 8v4h3l4 3V5L7 8z"/><path d="M13.5 7.5a3.5 3.5 0 0 1 0 5"/>'),
 };

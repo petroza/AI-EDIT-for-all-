@@ -115,6 +115,7 @@ function sanitizeProject(data) {
     if (m.proxy !== undefined && !(typeof m.proxy === 'string' && isLocalPath(m.proxy))) delete m.proxy;
   }
   if (d.asrFixes && typeof d.asrFixes !== 'object') d.asrFixes = {};
+  d.bins = Array.isArray(d.bins) ? d.bins.filter((b) => b && SAFE_ID.test(b.id || '') && typeof b.name === 'string' && b.name.trim()).map((b) => ({ id: b.id, name: b.name.slice(0, 80), parent: typeof b.parent === 'string' && SAFE_ID.test(b.parent) ? b.parent : null })) : [];
   return d;
 }
 
