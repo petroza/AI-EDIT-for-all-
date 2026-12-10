@@ -727,6 +727,8 @@ const commands = {
   toolSelect() { commands.setTool('select'); },
   toolRazor() { commands.setTool('razor'); },
   addMarkerHere() { commands.marker(); },
+  addVideoTrack() { const s = app.seq(); if (s) app.edit('Add Track', () => s.tracks.video.push({ clips: [], muted: false, locked: false, target: false })); },
+  addAudioTrack() { const s = app.seq(); if (s) app.edit('Add Track', () => s.tracks.audio.push({ clips: [], muted: false, locked: false, target: false })); },
   snap() { app.snap = !app.snap; updateTools(); app.status(app.snap ? 'Snap on' : 'Snap off'); },
   linkedSel() { app.linkedSel = !app.linkedSel; updateTools(); },
   zoomIn() { app.timeline.zoomIn(); },
@@ -1516,14 +1518,14 @@ function duplicateSeq(sq) {
 async function deleteProjectItem() {
   const sel = app.projectPanel.selected;
   if (!sel || sel.type === 'up') return;
-  if (sel.type === 'bin') { project.deleteBin(sel.id); app.projectPanel.clearSelection(); return; }
+  if (sel.type === 'bin') { app.edit('Delete Folder', () => project.deleteBin(sel.id)); app.projectPanel.clearSelection(); return; }
   if (sel.type === 'seq') {
     const sq = project.sequences.find((q) => q.id === sel.id);
     if (!sq) return;
     const r = await ipcRenderer.invoke('dialog', 'message', { type: 'question', buttons: ['Delete', 'Cancel'], defaultId: 1, message: `Delete sequence “${sq.name}”?`, detail: 'You can bring it back with Edit → Undo.' });
     if (r.response === 0) app.edit('Delete Sequence', () => project.deleteSequence(sq.id));
   } else {
-    try { project.removeMedia(sel.id); app.projectPanel.clearSelection(); if (app.source.media && app.source.media.id === sel.id) app.source.close(); } catch (e) { app.toast(e.message, true); }
+    const gone = sel.id; app.edit('Remove From Project', () => project.removeMedia(gone)); if (!project.mediaById(gone)) { app.projectPanel.clearSelection(); if (app.source.media && app.source.media.id === gone) app.source.close(); }
   }
 }
 
@@ -1567,9 +1569,22 @@ function helpDialog() {
     'Tools': ['V|Selection', 'A / Shift+A|Track Select Forward / Backward', 'B|Ripple Edit', 'N|Rolling Edit', 'C|Razor (Shift+click = all tracks)', 'Y|Slip', 'H|Hand', 'Z|Zoom (Alt = out)', 'Ctrl+drag edge|Ripple Edit with Selection Tool', 'Alt+click|Video or audio only'],
     'View and File': ['= / −|Zoom In / Out', '\\|Zoom to Sequence', 'Ctrl+= / Ctrl+−|Video track height', 'Alt+= / Alt+−|Audio track height', 'Shift+= / Shift+−|Expand / Minimize all tracks', '`|Maximize panel', 'Ctrl+Shift+0 / 1|Program: Fit / 100 %', 'Ctrl+Z / Ctrl+Shift+Z|Undo / Redo', 'Ctrl+S|Save', 'Ctrl+Alt+S|Save a Copy', 'Ctrl+I|Import', 'Ctrl+N|New Sequence', 'Ctrl+F|Search the transcript', 'F2|Fix the caption at the playhead', 'Shift+1 / 2 / 3 / 4|Panel: Project / Source / Timeline / Program', 'Shift+F10|Context menu (Project panel)', 'Ctrl+W|Close Sequence', 'Ctrl+M|Export Media', 'Ctrl+Shift+E|Export Frame', 'F4|AI Panel'],
   };
-  openModal(`<h2>Keyboard Shortcuts (Premiere Pro defaults)</h2><p class="hint"><a href="#" id="hGuide">${TN.lang === 'cs' ? 'Nový v programu? Jak na video pro sítě →' : 'New here? How to make a social video →'}</a></p><div class="keys">${Object.entries(groups).map(([g, l]) =>
+  openModal(`<h2>Keyboard Shortcuts (Premiere Pro defaults)</h2><div class="row" style="gap:8px;margin:6px 0"><input type="text" id="hFind" placeholder="${TN.lang === 'cs' ? 'Hledat zkratku nebo příkaz…' : 'Search a shortcut or command…'}" style="flex:1" autocomplete="off"><button id="hOkTop">Close</button></div><p class="hint"><a href="#" id="hGuide">${TN.lang === 'cs' ? 'Nový v programu? Jak na video pro sítě →' : 'New here? How to make a social video →'}</a></p><div class="keys">${Object.entries(groups).map(([g, l]) =>
     `<h3>${g}</h3>` + l.map((x) => { const i = x.lastIndexOf('|'); const d = x.slice(i + 1); let k = x.slice(0, i); if (TN.lang === 'cs') k = k.replace(/Space/g, 'Mezerník').replace(/drag edge/g, 'tažení okraje').replace(/drag/g, 'tažení').replace(/click/g, 'klik'); return `<div><span>${d}</span><kbd>${k}</kbd></div>`; }).join('')).join('')}</div>
-    <div class="btns"><button class="primary" id="hOk">Close</button></div>`, (b) => { b.querySelector('#hOk').onclick = closeModal; b.querySelector('#hGuide').onclick = (e) => { e.preventDefault(); closeModal(); socialGuide(); }; });
+    <div class="btns"><button class="primary" id="hOk">Close</button></div>`, (b) => {
+      b.querySelector('#hOk').onclick = closeModal; b.querySelector('#hOkTop').onclick = closeModal;
+      const keys = b.querySelector('.keys'), find = b.querySelector('#hFind');
+      find.oninput = () => {
+        const q = find.value.trim().toLowerCase(); let head = null, any = false;
+        const flush = () => { if (head) head.style.display = any || !q ? '' : 'none'; };
+        for (const el of keys.children) {
+          if (el.tagName === 'H3') { flush(); head = el; any = false; continue; }
+          const hit = !q || el.textContent.toLowerCase().includes(q); el.style.display = hit ? '' : 'none'; if (hit) any = true;
+        }
+        flush();
+      };
+      find.focus();
+      b.querySelector('#hGuide').onclick = (e) => { e.preventDefault(); closeModal(); socialGuide(); }; });
 }
 
 /* ======================================================= import, export */
@@ -1585,6 +1600,19 @@ function defaultExportPath(s) {
   if (media.WEB) return s.name.replace(/[\\/:*?"<>|]/g, '_') + '.mp4'; // web: složku vybere uživatel v dialogu Chrome
   const dir = cfg.exportDir || settings.lastExportDir || path.join(process.env.USERPROFILE || 'C:\\', 'Videos', BRAND.SHORT_NAME);
   return path.join(dir, s.name.replace(/[\\/:*?"<>|]/g, '_') + '.mp4');
+}
+/** Odhad velikosti souboru do dialogu Export (jen H.264/H.265, u ostatních formátů se bitrate liší příliš). Web zná skutečný bitrate. */
+function estimateExportSize(s, fmt, range) {
+  if (!['h264', 'h265', 'mov_h264'].includes(fmt)) return '';
+  let dur = seqDuration(s);
+  if (range === 'inout') { const lo = s.inPoint !== null && s.inPoint !== undefined ? s.inPoint : 0, hi = s.outPoint !== null && s.outPoint !== undefined ? s.outPoint : dur; dur = Math.max(0, hi - lo); }
+  if (!(dur > 0)) return '';
+  const px = s.width * s.height * s.fps;
+  const vbps = media.WEB ? Math.min(40e6, Math.max(4e6, px * 0.2)) : px * (fmt === 'h265' ? 0.05 : 0.09);
+  const bytes = (vbps + 192000) * dur / 8;
+  const mb = bytes / 1048576;
+  const txt = mb >= 1024 ? (mb / 1024).toFixed(1).replace('.', TN.lang === 'cs' ? ',' : '.') + ' GB' : Math.max(1, Math.round(mb)) + ' MB';
+  return LL('≈ ', 'asi ') + txt;
 }
 function exportDialog() {
   const s = app.seq();
@@ -1614,7 +1642,13 @@ function exportDialog() {
       const out = b.querySelector('#exOut');
       out.value = out.value.replace(/\.[^.\\/]+$/, '') + '.' + F.ext;
       const a = F.audio === 'pcm_mono' ? '2× mono PCM 24-bit 48 kHz' : exporter.audioLabel ? exporter.audioLabel : F.audio === 'aac' ? 'AAC 256 kb/s' : F.audio === 'pcm' ? 'PCM 24-bit 48 kHz' : '2× mono PCM 24-bit 48 kHz';
-      b.querySelector('#exInfo').textContent = `${s.width}×${s.height} · ${s.fps} fps · ${a}`;
+      const size = estimateExportSize(s, k, b.querySelector('#exRange') ? b.querySelector('#exRange').value : 'all');
+      const info = b.querySelector('#exInfo');
+      const warn = /no AAC/i.test(a);
+      const aTxt = warn && TN.lang === 'cs' ? 'Opus 160 kb/s – v tomto počítači chybí kodér AAC (Windows N: nainstalujte Media Feature Pack)' : a;
+      info.textContent = `${s.width}×${s.height} · ${s.fps} fps · ${aTxt}${size ? ' · ' + size : ''}`;
+      // chybí-li kodér AAC (Windows N), je to důležité – ne drobné šedé písmo
+      info.style.color = warn ? 'var(--danger, #e5484d)' : ''; info.style.fontWeight = warn ? '600' : '';
       // skrýt, ale nechat místo – jinak se dialog zmenší a tlačítko Exportovat uskočí pod kurzorem (redaktorka S1)
       b.querySelector('#exEncRow').style.display = ['h264', 'h265', 'mov_h264'].includes(k) && !media.WEB ? '' : 'none';
     };
@@ -1623,6 +1657,7 @@ function exportDialog() {
       for (const k of ['video', 'audio']) for (const t of s.tracks[k]) for (const c of t.clips) { const m = project.mediaById(c.mediaId); if (m && m.missing) offl.add(m.name); }
       if (offl.size) { const el = b.querySelector('#exMsg'); el.textContent = `Media offline: ${[...offl].join(', ')} – the file was moved or renamed. Import it from its new place (File → Import) and the clips reconnect.`; el.style.color = 'var(--danger, #e5484d)'; }
     }
+    if (b.querySelector('#exRange')) b.querySelector('#exRange').onchange = () => fmtInfo();
     b.querySelector('#exFmt').onchange = () => {
       fmtInfo();
       // jiný formát = jiný export: starý „✔ Hotovo“ pryč; MXF je pro TV → hlasitost −23 LUFS, když byla vypnutá

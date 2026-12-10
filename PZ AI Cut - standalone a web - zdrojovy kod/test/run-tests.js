@@ -123,6 +123,33 @@ function seqWith(...ranges) {
     p.redo();
     assert.strictEqual(p.activeSequence().tracks.video[0].clips.length, 2);
   });
+  await t('Zpět vrací smazanou složku, odebrané médium i přesun do složky (audit 11)', () => {
+    const p = new Project();
+    p.addSequence(seqWith([0, 10]));
+    const m1 = p.addMedia({ path: 'C:\a.mp4', name: 'a.mp4', duration: 5 });
+    const m2 = p.addMedia({ path: 'C:\b.mp4', name: 'b.mp4', duration: 5 });
+    const bin = p.edit('New Folder', () => p.addBin('Složka'));
+    assert.strictEqual(p.bins.length, 1);
+    p.edit('Move to Folder', () => p.moveItem('media', m1.id, bin.id));
+    assert.strictEqual(p.mediaById(m1.id).bin, bin.id);
+    p.edit('Delete Folder', () => p.deleteBin(bin.id));
+    assert.strictEqual(p.bins.length, 0); assert.strictEqual(p.mediaById(m1.id).bin, null);
+    p.undo(); // složka je zpět a obsah v ní
+    assert.strictEqual(p.bins.length, 1); assert.strictEqual(p.mediaById(m1.id).bin, bin.id);
+    p.redo();
+    assert.strictEqual(p.bins.length, 0);
+    p.undo();
+    p.edit('Remove From Project', () => p.removeMedia(m2.id));
+    assert.strictEqual(p.mediaById(m2.id), null);
+    // později naimportované médium krok Zpět nesmí odebrat
+    const m3 = p.addMedia({ path: 'C:\c.mp4', name: 'c.mp4', duration: 5 });
+    p.undo();
+    assert.ok(p.mediaById(m2.id), 'odebrané médium je zpět'); assert.ok(p.mediaById(m3.id), 'nové médium zůstalo');
+    p.redo();
+    assert.strictEqual(p.mediaById(m2.id), null); assert.ok(p.mediaById(m3.id));
+    p.undo(); p.undo(); p.undo(); // zpět až před přesun do složky
+    assert.strictEqual(p.bins.length, 0); assert.ok(p.mediaById(m1.id) && p.mediaById(m2.id) && p.mediaById(m3.id));
+  });
   await t('SRT parser', () => {
     const c = parseSrt('1\n00:00:01,000 --> 00:00:02,500\nAhoj\nsvěte\n\n2\n00:00:03,000 --> 00:00:04,000\nDruhý\n');
     assert.strictEqual(c.length, 2); near(c[0].end, 2.5); assert.strictEqual(c[0].text, 'Ahoj\nsvěte');

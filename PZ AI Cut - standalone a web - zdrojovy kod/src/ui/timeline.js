@@ -283,7 +283,7 @@ function createTimeline(app) {
     }
     const vis = c.kind === 'audio' && (app.view || {}).waves !== false && left + w > viewL && left < viewR;
     if (!m || m.missing) inner = `<span class="cl"><b class="offl">${window.TN && window.TN.lang === 'cs' ? 'Médium offline' : 'Media Offline'}</b> ${name}</span>`;
-    return { html: `<div class="clip ${c.kind}${sel}${c.disabled ? ' disabled' : ''}${!m || m.missing ? ' offline' : ''}" data-id="${c.id}" style="left:${left}px;width:${w}px" title="${m && m.missing ? 'Media offline: ' + (m.path || '').replace(/"/g, '&quot;') : ''}">${inner}${vis ? '<canvas></canvas>' : ''}</div>`, vis };
+    return { html: `<div class="clip ${c.kind}${sel}${c.disabled ? ' disabled' : ''}${!m || m.missing ? ' offline' : ''}" data-id="${c.id}" style="left:${left}px;width:${w}px" title="${m && m.missing ? 'Media offline: ' + (m.path || '').replace(/"/g, '&quot;') : name.replace(/"/g, '&quot;') + ' · ' + timecode(c.out - c.in, s.fps)}">${inner}${vis ? '<canvas></canvas>' : ''}</div>`, vis };
   }
 
   function renderLanes(s, width) {

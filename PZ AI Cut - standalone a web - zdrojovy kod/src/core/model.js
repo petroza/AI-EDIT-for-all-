@@ -96,6 +96,8 @@ class Project {
     // složky v panelu Projekt: bins = [{ id, name, parent }], položky (média, sekvence) mají pole bin; curBin = otevřená složka (neukládá se)
     this.bins = [];
     this.curBin = null;
+    // média odebraná z projektu zůstávají tady, aby je šlo vrátit přes Zpět (id → médium); neukládá se
+    this.mediaTrash = new Map();
     this.dirty = false;
     this.history = [];
     this.future = [];
@@ -123,6 +125,8 @@ class Project {
   removeMedia(id) {
     const used = this.sequences.some((s) => allClips(s).some((x) => x.clip.mediaId === id));
     if (used) throw new Error('The media is used in a sequence – remove its clips first.');
+    const gone = this.mediaById(id);
+    if (gone) this.mediaTrash.set(id, gone);
     this.media = this.media.filter((m) => m.id !== id);
     this.dirty = true;
     this.emit('media');
@@ -174,7 +178,10 @@ class Project {
 
   /* ---------- Zpět / Znovu (snímek stavu sekvencí) ---------- */
   snapshot() {
-    return JSON.stringify({ sequences: this.sequences, activeSequenceId: this.activeSequenceId, openSequenceIds: this.openSequenceIds, asrFixes: this.asrFixes });
+    // složky, zařazení médií do složek a odebraná média patří do kroku Zpět (smazání složky / videa z Projektu jde vrátit)
+    const mediaBin = {};
+    for (const m of this.media) mediaBin[m.id] = m.bin || null;
+    return JSON.stringify({ sequences: this.sequences, activeSequenceId: this.activeSequenceId, openSequenceIds: this.openSequenceIds, asrFixes: this.asrFixes, bins: this.bins, mediaBin, trash: [...this.mediaTrash.keys()] });
   }
   checkpoint(label) {
     this.history.push({ label, state: this.snapshot() });
@@ -206,6 +213,22 @@ class Project {
     this.activeSequenceId = s.activeSequenceId;
     this.openSequenceIds = s.openSequenceIds || (s.activeSequenceId ? [s.activeSequenceId] : []);
     this.asrFixes = s.asrFixes || {};
+    if (s.bins) {
+      this.bins = s.bins;
+      if (this.curBin && !this.binById(this.curBin)) this.curBin = null;
+      // zařazení médií (jen těch, která snímek zná – později naimportovaná zůstanou, kde jsou)
+      for (const m of this.media) if (s.mediaBin && Object.prototype.hasOwnProperty.call(s.mediaBin, m.id)) m.bin = s.mediaBin[m.id];
+    }
+    if (s.trash) {
+      const want = new Set(s.trash);
+      for (const [id, m] of [...this.mediaTrash]) {
+        if (want.has(id)) continue;
+        this.mediaTrash.delete(id); // vrátit do projektu (ledaže se mezitím naimportoval znovu stejný soubor)
+        if (!this.mediaByPath(m.path)) { m.bin = s.mediaBin && Object.prototype.hasOwnProperty.call(s.mediaBin, id) ? s.mediaBin[id] : m.bin; this.media.push(m); }
+      }
+      for (const id of want) { const m = this.mediaById(id); if (m) { this.mediaTrash.set(id, m); this.media = this.media.filter((x) => x !== m); } }
+    }
+    for (const m of this.media) if (m.bin && !this.binById(m.bin)) m.bin = null;
   }
   undo() {
     const h = this.history.pop();
@@ -299,6 +322,7 @@ class Project {
     this.asrFixes = data.asrFixes || {};
     this.bins = data.bins || [];
     this.curBin = null;
+    this.mediaTrash = new Map();
     this.history = [];
     this.future = [];
     this.dirty = false;

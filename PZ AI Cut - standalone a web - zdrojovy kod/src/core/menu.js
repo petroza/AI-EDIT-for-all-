@@ -31,10 +31,12 @@ function menuTemplate() {
     { label: 'Edit', submenu: [
       m('Undo', 'undo', 'CmdOrCtrl+Z'), m('Redo', 'redo', 'CmdOrCtrl+Shift+Z'), '-',
       m('Cut', 'cut', 'CmdOrCtrl+X'), m('Copy', 'copy', 'CmdOrCtrl+C'), m('Paste', 'paste', 'CmdOrCtrl+V'), '-',
-      m('Clear', 'delete', 'Delete'), m('Ripple Delete', 'rippleDelete', 'Shift+Delete'),
+      m('Clear', 'delete', 'Delete'), m('Ripple Delete', 'rippleDelete', 'Shift+Delete'), '-',
+      m('Select All', 'selectAll', 'CmdOrCtrl+A'), m('Find…', 'find', 'CmdOrCtrl+F'),
     ] },
     { label: 'Sequence', submenu: [
-      m('Add Edit', 'addEdit', 'CmdOrCtrl+K'),
+      m('Add Edit', 'addEdit', 'CmdOrCtrl+K'), m('Add Marker', 'addMarkerHere', 'M'),
+      m('Add Video Track', 'addVideoTrack', undefined, false), m('Add Audio Track', 'addAudioTrack', undefined, false),
       { label: 'Transitions', submenu: [
         m('Apply Video Transition (Cross Dissolve)', 'applyCross', 'CmdOrCtrl+D'), m('Apply Audio Transition', 'audioFade', 'CmdOrCtrl+Shift+D'),
         m('Apply Default Transitions to Selection', 'applyBothTransitions', 'Shift+D'),
@@ -68,6 +70,11 @@ function menuTemplate() {
     ] },
     { label: 'Window', submenu: [
       m('AI Panel', 'toggleAi', 'F4', false),
+      '-',
+      m('Project', 'focusPanelKey', 'Shift+1', true, { arg: 'project' }), m('Source Monitor', 'focusPanelKey', 'Shift+2', true, { arg: 'source' }),
+      m('Timeline', 'focusPanelKey', 'Shift+3', true, { arg: 'timeline' }), m('Program Monitor', 'focusPanelKey', 'Shift+4', true, { arg: 'program' }),
+      m('Maximize Frame', 'maximizeFrame'),
+      '-',
       { role: 'togglefullscreen', label: 'Full Screen', cmd: 'fullScreen', accel: 'F11' },
       { desktop: true, sep: true },
       { role: 'reload', label: 'Reload', desktop: true, accel: 'CmdOrCtrl+Shift+F5' }, { role: 'toggleDevTools', label: 'Developer Tools', desktop: true },

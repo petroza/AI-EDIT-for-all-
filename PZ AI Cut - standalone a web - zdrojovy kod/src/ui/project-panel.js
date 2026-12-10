@@ -247,7 +247,7 @@ function createProjectPanel(app) {
     render();
     if (el.dataset.type === 'bin') {
       const bid = el.dataset.id;
-      app.popupMenu(ev.clientX, ev.clientY, [[L('Open', 'Otevřít'), () => enterBin(bid)], [L('Rename…', 'Přejmenovat…'), () => renameFolder(bid)], [L('New Folder', 'Nová složka'), () => newFolder()], '-', [L('Delete Folder (items move up)', 'Smazat složku (obsah se přesune výš)'), () => { app.project.deleteBin(bid); selected = null; render(); }]]);
+      app.popupMenu(ev.clientX, ev.clientY, [[L('Open', 'Otevřít'), () => enterBin(bid)], [L('Rename…', 'Přejmenovat…'), () => renameFolder(bid)], [L('New Folder', 'Nová složka'), () => newFolder()], '-', [L('Delete Folder (items move up)', 'Smazat složku (obsah se přesune výš)'), () => { app.edit('Delete Folder', () => app.project.deleteBin(bid)); selected = null; render(); }]]);
       return;
     }
     app.contextMenu(ev.clientX, ev.clientY, el.dataset.type === 'seq' ? 'projSeq' : 'projMedia');
@@ -271,20 +271,20 @@ function createProjectPanel(app) {
   }
   function newFolder() {
     app.promptName(L('New Folder', 'Nová složka'), L('Folder', 'Složka'), (name) => {
-      const b = app.project.addBin(name, cur());
+      const b = app.edit('New Folder', () => app.project.addBin(name, cur()));
       if (b) { selected = { type: 'bin', id: b.id }; render(); }
     });
   }
   function renameFolder(id) {
     const b = app.project.binById(id);
-    if (b) app.promptName(L('Rename Folder', 'Přejmenovat složku'), b.name, (name) => { app.project.renameBin(id, name); render(); });
+    if (b) app.promptName(L('Rename Folder', 'Přejmenovat složku'), b.name, (name) => { app.edit('Rename Folder', () => app.project.renameBin(id, name)); render(); });
   }
   /** Nabídka složek pro přesun vybrané položky (pravý klik → Přesunout do složky…). */
   function moveMenu(type, id) {
     const p = app.project, items = [];
     const label = (b) => p.binPath(b.id).map((x) => x.name).join(' / ');
-    items.push([L('Project (top level)', 'Projekt (nejvyšší úroveň)'), () => { p.moveItem(type, id, null); render(); }]);
-    for (const b of p.bins.slice().sort((a, c) => label(a).localeCompare(label(c)))) items.push([label(b), () => { p.moveItem(type, id, b.id); render(); }]);
+    items.push([L('Project (top level)', 'Projekt (nejvyšší úroveň)'), () => { app.edit('Move to Folder', () => p.moveItem(type, id, null)); render(); }]);
+    for (const b of p.bins.slice().sort((a, c) => label(a).localeCompare(label(c)))) items.push([label(b), () => { app.edit('Move to Folder', () => p.moveItem(type, id, b.id)); render(); }]);
     app.popupMenu(lastCtx.x, lastCtx.y, items);
   }
   function clearDrop() { document.querySelectorAll('.bin-drop').forEach((x) => x.classList.remove('bin-drop')); }
@@ -306,7 +306,7 @@ function createProjectPanel(app) {
     if (!t) return;
     ev.preventDefault(); ev.stopPropagation();
     const d = dragItem; dragItem = null;
-    if (d && app.project.moveItem(d.type, d.id, t.bin)) { selected = null; render(); }
+    if (d && app.edit('Move to Folder', () => app.project.moveItem(d.type, d.id, t.bin))) { selected = null; render(); }
   };
   list.addEventListener('dragover', dragOver); list.addEventListener('drop', dropIt);
   const crumb = $('projCrumb');
