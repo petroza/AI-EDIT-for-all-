@@ -221,7 +221,9 @@ function createTimeline(app) {
     const name = (c.name || (m && m.name) || '?').replace(/</g, '&lt;');
     let inner = `<span class="cl">${c.linkId ? '' : `<b class="unl" title="${window.TN && window.TN.lang === 'cs' ? 'Nepropojený klip (obraz a zvuk zvlášť)' : 'Unlinked clip'}">⛓</b> `}${name}${c.gainDb ? ` <i>${c.gainDb > 0 ? '+' : ''}${c.gainDb} dB</i>` : ''}</span>`;
     // „fx“ odznak jako v Premiere – zbarvený, když má klip úpravu (vyplnění snímku, hlasitost, prolnutí)
-    const fxOn = (c.kind === 'video' && (c.fit === 'cover' || (c.scale && c.scale !== 1))) || (c.kind === 'audio' && (c.gainDb || c.fadeIn || c.fadeOut || c.xIn));
+    // fx jen u úpravy, kterou uživatel udělal: změněné měřítko, hlasitost, prolnutí zvuku, znatelné zeslabení (> 0,12 s).
+    // Automatické věci (vyplnění snímku při vložení do svislé sekvence, drobné fady proti lupnutí) fx nevyvolají.
+    const fxOn = (c.kind === 'video' && c.scale && c.scale !== 1) || (c.kind === 'audio' && (c.gainDb || c.xIn || c.fadeIn > 0.12 || c.fadeOut > 0.12));
     if (w > 34 && fxOn) inner += `<span class="fx on" title="Effects applied">fx</span>`; // jen když klip něco má (Premiere ukazuje šedé fx všude, tady by byl jen šum)
     if (c.kind === 'audio') {
       if (c.fadeIn) inner += `<div class="fade in" style="width:${Math.max(3, xOf(c.fadeIn))}px"></div>`;
