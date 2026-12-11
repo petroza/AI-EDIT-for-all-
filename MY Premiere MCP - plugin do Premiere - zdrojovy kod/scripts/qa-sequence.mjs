@@ -142,22 +142,28 @@ if (noCuts) {
     const last = a.words.at(-1);
     const L = a.byId.get(last.id);
     const F = a.byId.get(first.id);
+    // sousední úsek pokračuje přesně dalším slovem téhož zdroje (jen zkrácená pauza mezi nimi) = jedna promluva,
+    // kraj mezi nimi se jako utnutá věta nehodnotí („Prostě to období bylo...“ | „Strašně jako nečekaný…“)
+    const nextWord = (w) => { const S = a.byId.get(w.id); return w.wi + 1 < (S.words || []).length ? [w.id, w.wi + 1] : [w.id + 1, 0]; };
+    const startsAt = (b, [id, wi]) => b && b.tr === a.tr && b.words.length && b.words[0].id === id && b.words[0].wi === wi;
+    const contNext = startsAt(A[i + 1], nextWord(last));
+    const contPrev = i > 0 && A[i - 1].words?.length && startsAt(a, nextWord(A[i - 1].words.at(-1))) && A[i - 1].tr === a.tr;
     // --- konec
     const lastTxt = last.w.trim();
     const endsMid = last.wi < (L.words || []).length - 1;
-    if (isEllipsis(lastTxt)) errs.push(`${label(i)}: končí „${lastTxt}“ – nedořečená věta (#${last.id})`);
+    if (contNext) { /* pokračuje v dalším úseku */ } else if (isEllipsis(lastTxt)) errs.push(`${label(i)}: končí „${lastTxt}“ – nedořečená věta (#${last.id})`);
     else if (!isTerminal(lastTxt)) {
       if (endsMid || /,$/.test(lastTxt)) errs.push(`${label(i)}: končí uprostřed věty – poslední slovo „${lastTxt}“ (#${last.id})`);
       else warns.push(`${label(i)}: poslední věta #${last.id} bez koncové interpunkce („${lastTxt}“)`);
     }
-    if (!endsMid) {
+    if (!endsMid && !contNext) {
       const next = a.byId.get(last.id + 1);
       if (next && lowerStart(next.text.trim()) && next.speaker === L.speaker && !allIds.has(next.id) && !closed(L, next)) {
         errs.push(`${label(i)}: #${L.id} pokračuje větou #${next.id} („${next.text.trim().slice(0, 40)}${next.text.trim().length > 40 ? '…' : ''}“), která ve střihu chybí`);
       }
     }
     // --- začátek
-    if (first.wi === 0) {
+    if (contPrev) { /* navazuje na předchozí úsek */ } else if (first.wi === 0) {
       const prev = a.byId.get(first.id - 1);
       if (prev && prev.speaker === F.speaker && !closed(prev, F)) {
         const pe = isEllipsis(prev.text.trim());

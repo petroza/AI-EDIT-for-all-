@@ -666,8 +666,15 @@ def _passage_candidates(target: float, segs: dict[int, dict], chapters: list[dic
         txt = segs[i]["text"].strip()
         if not txt or txt[0].islower():
             return False  # pokračování předchozí věty
+        # „Absolutně. Já jsem…“ navazuje na nevyřčenou otázku (Talk B 10 s, 2026-12-11: po vyřazení úderu
+        # s useknutým „…c“ z „konec.“ vzal model pasáž začínající reakcí)
+        if _starts_with_reaction(txt, alone=True):
+            return False
         if n == 0:
             return True
+        prev0 = segs[ids[n - 1]]
+        if prev0.get("speaker") == segs[i].get("speaker") and _ends_unfinished(prev0["text"]):
+            return False
         if edge_map is not None and i in edge_map:
             return not edge_map[i][0]  # rozhoduje stejné měření jako kontrola po stavbě
         prev = segs[ids[n - 1]]
@@ -923,6 +930,24 @@ _GENERIC_RE = re.compile(r"nejsiln|nejzajímav|nejzajimav|nejlepší|nejlepsi|ne
 # příběh v kostce přes víc etap („cesta od herečky přes stáž až k moderátorce“) – jedna pasáž ho nepokryje
 _STORY_RE = re.compile(r"v kostce|ve zkratce|celý příběh|celou cestu|\bod\s[^.;:]{2,60}?\s(přes|až)\s", re.I)
 _ANSWER_WORDS = re.compile(r"^(absolutně|jo|ano|ne|jasně|určitě|přesně|no|dobře|tak)\W*$", re.I)
+# reakce na začátku úseku (stejný výčet jako REACT v scripts/qa-sequence.mjs)
+_REACT = {"jo", "ano", "ne", "no", "jasně", "absolutně", "přesně", "právě", "určitě", "samozřejmě", "hm", "hmm", "aha",
+          "dobře", "správně", "tak", "takže", "výborně", "fajn", "super"}
+
+
+def _starts_with_reaction(text: str, alone: bool = False) -> bool:
+    """Začíná krátkou reakcí („Absolutně.“, „Jo, jasně.“) – navazuje na nevyřčenou otázku (QA: „začíná reakcí“).
+    alone: platí i pro větu, která je celá jen reakcí (začátek pasáže – za ní úsek pokračuje další větou)."""
+    t = text.strip()
+    m = re.match(r"[^.!?…]*[.!?…]", t)
+    first = (m.group(0) if m else t).split()
+    w0 = re.sub(r"\W+", "", first[0].lower()) if first else ""
+    return 0 < len(first) <= 3 and (alone or len(first) < len(t.split())) and w0 in _REACT
+
+
+def _ends_unfinished(text: str) -> bool:
+    """Myšlenka přerušená výpustkou („…v nejhorší možnou chvíli, kdy...“) – další věta je její druhá půlka."""
+    return bool(re.search(r"(\.\.\.|…)\W*$", text.strip()))
 _TEASER_SCORES: dict[tuple, float] = {}  # (zdroj, zadání, text úderu) -> skóre; platí po dobu běhu Workeru
 
 
@@ -962,6 +987,10 @@ def _teaser_candidates(path: str, segs: dict[int, dict], exclude: set, avoid: se
         if u["spk"] in exclude or not t or t[0].islower() or _ANSWER_WORDS.match(t):
             return False
         if n and not pause_after[n - 1]:
+            return False
+        # „…v nejhorší možnou chvíli, kdy...“ + „Já jsem se rozcházela…“ – úder je dokončení přerušené myšlenky
+        # (Talk upoutávka 10 s, 2026-12-11; QA „začíná druhou půlkou souvětí“)
+        if n and units[n - 1]["spk"] == u["spk"] and _ends_unfinished(units[n - 1]["text"]):
             return False
         # skládaný příběh: předchozí věta téhož mluvčího musí být dořečená („…ten jeho sen je ve finále potom
         # jako...“ + „Moderovat nějaký pořad…“ jako hák reelu navazoval na nevyřčené – Talk IG 60 s)
