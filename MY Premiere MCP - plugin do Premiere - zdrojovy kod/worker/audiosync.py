@@ -28,6 +28,47 @@ def _energy_envelope(x):
     return np.sqrt(np.mean(frames * frames, axis=1))
 
 
+HF_G = 2.0  # síla zvýraznění výšek v měřicím signálu (0 = vypnuto, jen pro porovnání)
+HF_STANDOUT = 2.5  # zvuk ve výškách = aspoň 8 dB nad zvýrazněným pozadím (10. percentil okolí ±2 s)
+
+
+def _emphasize(x):
+    """Zvýraznění výšek s nulovou fází (zisk 1 + 4·G·sin²(ω/2); G = 2: 2 kHz +7 dB, 4 kHz +14 dB, 6 kHz +18 dB).
+    Slabé sykavky a frikativy (s, š, c, č, ch, f) mají širokopásmově o 20–30 dB méně než samohlásky, práh hlasitosti
+    je bral jako ticho a střih jimi procházel bez varování (hodina rozhovorů 2026-12-11: 113 z 997 hranic bez
+    varování leželo do 10 dB pod špičkou sykavek). Klasika: Rabiner–Sambur 1975 (energie + výšky)."""
+    import numpy as np
+
+    x = np.asarray(x, dtype="float32")
+    if not HF_G or len(x) < 3:
+        return x
+    y = x.copy()
+    y[1:-1] -= HF_G * (x[2:] - 2 * x[1:-1] + x[:-2])
+    return y
+
+
+def _hf_gain(raw, emp) -> float:
+    """O kolik zvýraznění výšek zvedlo šum pozadí (10. percentil); tím se měřicí obálka dělí, aby syčivý šum
+    nahrávky nevypadal jako řeč (bílý šum zvedne až 6×, hluk místnosti skoro vůbec)."""
+    import numpy as np
+
+    if len(raw) < 10:
+        return 1.0
+    return max(1.0, float(np.percentile(emp, 10)) / max(float(np.percentile(raw, 10)), 1e-7))
+
+
+def _measure_envelope(x):
+    """(původní obálka, měřicí obálka): práh ticha se počítá z původní, ticho se hledá v měřicí = větší z původní
+    a zvýrazněné (po odečtení zisku šumu). Tichých míst tak jen ubývá – přibudou sykavky, nic neubude."""
+    import numpy as np
+
+    raw = _energy_envelope(x)
+    if not HF_G or len(raw) < 10:
+        return raw, raw
+    emp = _energy_envelope(_emphasize(x))
+    return raw, np.maximum(raw, emp / _hf_gain(raw, emp))
+
+
 def _has_audio(path: str) -> bool:
     import av
 
@@ -126,11 +167,14 @@ def boundary_pauses(path: str, pairs: list[tuple[float, float]], before: float =
         env = _PAUSE_CACHE.get(key)
         if env is None:
             from faster_whisper import decode_audio
-            env = _energy_envelope(decode_audio(path, sampling_rate=SR))
+            x = decode_audio(path, sampling_rate=SR)
+            # (původní obálka, obálka se zvýrazněnými výškami) – viz _measure_envelope; zisk šumu se bere z okolí hranice
+            env = (_energy_envelope(x), _energy_envelope(_emphasize(x)) if HF_G else None)
             _PAUSE_CACHE.clear()
             _PAUSE_CACHE[key] = env
     except Exception:  # noqa: BLE001 – bez zvuku se rozhoduje podle časů slov
         return None
+    env, emp = env
     fs = HOP / SR
     db = 20 * np.log10(np.maximum(env, 1e-7))
     out = []
@@ -143,6 +187,9 @@ def boundary_pauses(path: str, pairs: list[tuple[float, float]], before: float =
         thr = floor_db + 0.25 * max(0.0, peak_db - floor_db)
         s0, s1 = max(0, int((min(a, b) - before) / fs)), min(len(env), int((max(a, b) + after) / fs) + 1)
         quiet = db[s0:s1] < thr
+        if emp is not None:  # slabá sykavka na kraji slova není ticho
+            g = _hf_gain(env[c0:c1], emp[c0:c1])
+            quiet &= 20 * np.log10(np.maximum(emp[s0:s1] / g, 1e-7)) < thr
         run = best = 0
         for q in quiet:
             run = run + 1 if q else 0
@@ -176,6 +223,23 @@ def edge_levels(params: dict, ctx) -> dict:
         edge = max(rms(x, x + 0.012) for x in np.arange(span[0], span[1] - 0.011, 0.006))
         wins = [rms(x, x + 0.025) for x in np.arange(t - 2.0, t + 2.0, 0.025)]
         speech = float(np.percentile(wins, 90)) if wins else 0.0
+        if HF_G:
+            # totéž na zvuku se zvýrazněnými výškami (slabá sykavka u hranice je taky useknuté slovo); úroveň řeči zůstává
+            # z původního zvuku. Počítá se jen zvuk, který ze zvýrazněného pozadí vyčnívá (HF_STANDOUT): šum nahrávky se
+            # zvýrazněním zvedne taky (hluk místnosti 1,2–2,5×, syčivý záznam až 6×) a pauza by pak vypadala hlasitěji –
+            # u krátkých rozhovorů to vyřadilo většinu úderů upoutávky s čistou pauzou (Talk C: 3 → 0)
+            i0 = max(0, int((t - 2.0) * SR) - 1)
+            hi = _emphasize(audio[i0: max(0, int((t + 2.0) * SR) + 1)])
+
+            def rms_hi(a: float, b: float) -> float:
+                seg = hi[max(0, int(a * SR) - i0): max(0, int(b * SR) - i0)]
+                return float(np.sqrt(np.mean(seg.astype("float64") ** 2))) if len(seg) else 0.0
+
+            wins_hi = [rms_hi(x, x + 0.025) for x in np.arange(t - 2.0, t + 2.0, 0.025)]
+            floor_hi = float(np.percentile(wins_hi, 10)) if wins_hi else 0.0
+            edge_hi = max(rms_hi(x, x + 0.012) for x in np.arange(span[0], span[1] - 0.011, 0.006))
+            if edge_hi > floor_hi * HF_STANDOUT:
+                edge = max(edge, edge_hi)
         rel = 20 * np.log10(max(edge, 1e-7)) - 20 * np.log10(max(speech, 1e-7))
         out.append({"t": round(t, 3), "kind": e.get("kind"), "rel": round(float(rel), 1)})
     return {"edges": out}
@@ -209,11 +273,12 @@ def refine_edges(params: dict, ctx) -> dict:
         # „šum“ vyšel vysoko a hledání se zastavilo na prvním poklesu uvnitř slova (Talk 2026-11-20: začátek
         # „Rozhodně“ o 360 ms dřív, než říkal Whisper, střih ho usekl).
         clo, chi = max(0.0, at - max_extend - 1.5), min(total, at + max_extend + 1.5)
-        ctx_env = _energy_envelope(audio[int(clo * SR): int(chi * SR)])
+        # práh z původní obálky, ticho a nejtišší místo se hledá v měřicí (slabé sykavky nejsou ticho) – _measure_envelope
+        raw_env, ctx_env = _measure_envelope(audio[int(clo * SR): int(chi * SR)])
         if len(ctx_env) < 10:
             out.append({"at": at, "time": round(at, 3)})
             continue
-        db = 20 * np.log10(np.maximum(ctx_env, 1e-7))
+        db = 20 * np.log10(np.maximum(raw_env, 1e-7))
         floor_db, peak_db = float(np.percentile(db, 10)), float(np.percentile(db, 95))
         thr = 10 ** ((floor_db + 0.25 * max(0.0, peak_db - floor_db)) / 20)
         quiet = ctx_env < thr
