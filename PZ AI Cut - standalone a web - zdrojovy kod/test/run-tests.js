@@ -626,6 +626,26 @@ function seqWith(...ranges) {
         assert.strictEqual(B.ok, want, `mezera ${k}: ok=${B.ok} (${B.why}), čekáno ${want}`);
       }
     });
+    await t('cutMap: slabá sykavka na kraji slova (jen výšky, ~25 dB pod řečí) není ticho – řez jí neprochází a pauzu neprodlužuje', async () => {
+      const gaps = [0.4, 0.22, 0.42, 0.4, 0];
+      const S = synth(gaps.map((g, i) => ({ w: 's' + i + '.', d: 0.5, gap: g })));
+      // sykavka = prvních 120 ms mezery za slovem 1 a 2: šum jen ve výškách (druhá diference), širokopásmově ~25 dB pod slovem
+      let seed = 777; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * 2 - 1;
+      const sib = [S.quiet[1][0], S.quiet[2][0]];
+      for (const a of sib) {
+        const n0 = Math.round(a * SR), n = Math.round(0.12 * SR); let p1 = rnd(), p2 = rnd();
+        for (let i = 0; i < n; i++) { const r = rnd(); S.pcm[n0 + i] += (r - 2 * p1 + p2) * 0.007; p2 = p1; p1 = r; }
+      }
+      const { t: tr, file } = mk(S);
+      const ap = { words: tr.words.map((w) => Object.assign({}, w, { approx: true })), duration: tr.duration }; ap.sentences = CT.sentences(ap.words);
+      const web = CT.cutMap(file, ap, 0);
+      const B1 = await web.boundary(1); // za sykavkou zbývá jen 100 ms ticha: dřív 220 ms „ticha“ a řez v sykavce
+      assert.strictEqual(B1.ok, false, 'web: 100 ms za sykavkou nestačí: ' + JSON.stringify([B1.ok, B1.why, B1.endT]));
+      const B2 = await web.boundary(2); // za sykavkou 300 ms ticha: čisté, řez až za ní
+      assert.ok(B2.ok && B2.endT >= sib[1] + 0.1 && B2.startT >= sib[1] + 0.1, 'web: řez za sykavkou: ' + JSON.stringify([B2.ok, B2.why, B2.endT, B2.startT, sib[1] + 0.12]));
+      const P1 = await CT.cutMap(file, tr, 0).boundary(1); // přesné časy slov: 100 ms stačí, ale řez leží za sykavkou
+      assert.ok(P1.ok && P1.endT >= sib[0] + 0.1 && P1.startT >= sib[0] + 0.1, 'přesné: řez za sykavkou: ' + JSON.stringify([P1.ok, P1.why, P1.endT, P1.startT, sib[0] + 0.12]));
+    });
     await t('cutMap: každý bod označený ok leží v tichu a je ≥ 15 dB pod řečí (nezávislé měření)', async () => {
       const { t: tr, file } = mk(S1);
       for (const fps of [0, 25]) {

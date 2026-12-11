@@ -63,6 +63,20 @@ async function dbPut(k, v) { try { const d = await db(); d.transaction('t', 'rea
 async function dbDel(k) { try { const d = await db(); d.transaction('t', 'readwrite').objectStore('t').delete(k); } catch (e) { /* bez úložiště */ } }
 
 /* ---------- zvuk 16 kHz mono ---------- */
+/** Měřicí signál pro hledání pauz: zvýraznění výšek s nulovou fází (zisk 1 + 4·G·sin²(ω/2), G = 2: 1 kHz +2 dB, 2 kHz +7 dB, 4 kHz +14 dB, 6 kHz +18 dB).
+ *  Slabé sykavky a frikativy (s, š, c, č, ch, f) mají širokopásmově o 20–30 dB méně než samohlásky, práh hlasitosti je bral jako
+ *  ticho a řez jimi procházel (hodina: 55 z 832 řezů do 10 dB pod špičkou sykavek, po opravě 0). Práh (úroveň řeči) se dál bere
+ *  z původního zvuku, měří se zvýrazněný – tichých míst tedy jen ubývá. Klasika: Rabiner–Sambur 1975 (energie + výšky). */
+const HF_G = 2;
+function emphasize(x) {
+  const n = x.length;
+  if (!HF_G || n < 3) return x;
+  const y = new Float32Array(n);
+  y[0] = x[0]; y[n - 1] = x[n - 1]; y.raw = x; // úroveň řeči (práh) se dál počítá z původního zvuku – viz localLevel
+  for (let i = 1; i < n - 1; i++) y[i] = x[i] - HF_G * (x[i + 1] - 2 * x[i] + x[i - 1]);
+  return y;
+}
+async function meter16k(file, t0, t1) { return emphasize(await audio16k(file, t0, t1)); }
 async function audio16k(file, t0, t1) {
   // test/edges.js (Node): celý zvuk 16 kHz předem dekódovaný ffmpegem
   if (file && file.pcm16k) return file.pcm16k.slice(Math.max(0, Math.round(t0 * 16000)), Math.max(0, Math.round(t1 * 16000)));
@@ -488,7 +502,7 @@ function levelsOf(x) {
 /** Úroveň řeči (horní kvartil) a „dno“ (10. percentil) v [a, b] už dekódovaného zvuku, nebo null (málo dat). */
 function localLevel(x, x0, a, b) {
   const i0 = Math.max(0, Math.round((a - x0) * 16000)), i1 = Math.min(x.length, Math.round((b - x0) * 16000));
-  const v = levelsOf(x.subarray(i0, Math.max(i0, i1)));
+  const v = levelsOf((x.raw || x).subarray(i0, Math.max(i0, i1))); // měřicí signál (emphasize) nese původní zvuk v .raw
   if (v.length < 20) return null;
   return { lvl: v[Math.floor(v.length * 0.75)], low: v[Math.floor(v.length * 0.1)] };
 }
@@ -645,7 +659,7 @@ function cutMap(file, t, fps = 0) {
     if (p) return p;
     p = (async () => {
       const ks = st.ks.get(ci) || [];
-      const x0 = Math.max(0, ci * CM.chunk - CM.margin), x = await audio16k(file, x0, Math.min(dur + 0.5, (ci + 1) * CM.chunk + CM.margin));
+      const x0 = Math.max(0, ci * CM.chunk - CM.margin), x = await meter16k(file, x0, Math.min(dur + 0.5, (ci + 1) * CM.chunk + CM.margin));
       const res = new Map();
       for (const k of ks) res.set(k, analyzeBoundary(W, k, x, x0, dur, fps, approx));
       return res;
@@ -746,7 +760,7 @@ async function nearestClean(map, W, side, idx, o = {}) {
  *  silence/silMs (délka ticha kolem bodu), state }.
  *  Nelze-li měřit (ticho, stálý hluk, hudba), je clean null. Sdílí ověření hotové sekvence (sequenceCuts). */
 async function cutCheck(file, t0) {
-  const x0 = Math.max(0, t0 - CM.margin), x = await audio16k(file, x0, t0 + CM.margin);
+  const x0 = Math.max(0, t0 - CM.margin), x = await meter16k(file, x0, t0 + CM.margin);
   const L = localLevel(x, x0, t0 - CM.ctx, t0 + CM.ctx);
   const here = rmsWin(x, x0, t0, 0.03);
   const ok = measurable(L);
@@ -760,7 +774,7 @@ async function cutCheck(file, t0) {
 /** Bod střihu z ručního času (build_sequence): je-li čistý (po zaokrouhlení na snímek), zůstane; jinak nejbližší čistý bod
  *  v pauze do ±radius s. → { status: 'clean' | 'moved' | 'unclean' | 'unmeasured', t, state ('speech' | 'short'), silMs (jen u unclean) }. dir −1 = In, +1 = Out. */
 async function snapRawCut(file, t0, radius = 0.3, fps = 0, dir = -1) {
-  const x0 = Math.max(0, t0 - radius - CM.margin), x = await audio16k(file, x0, t0 + radius + CM.margin);
+  const x0 = Math.max(0, t0 - radius - CM.margin), x = await meter16k(file, x0, t0 + radius + CM.margin);
   const L = localLevel(x, x0, t0 - CM.ctx, t0 + CM.ctx);
   if (!measurable(L)) return { status: 'unmeasured', t: t0 };
   const thr = L.lvl * Math.pow(10, -15 / 20);
