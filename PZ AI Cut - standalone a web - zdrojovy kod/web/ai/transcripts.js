@@ -21,7 +21,11 @@ let backend = null; // async (file, opts, onProgress, isStopped) -> { words, dur
 function setDesktop(o) { if (o.fileOf) fileOf = o.fileOf; if (o.backend) backend = o.backend; }
 const partials = new Map(); // key -> rozpracovaný přepis (hotová část během přepisování; zmizí po dokončení)
 // verze postupu přepisu: starší uložené přepisy (jiný model, chyby) se ignorují a udělají znovu
-const ENGINE = 2;
+const ENGINE = 3; // 3: časy po slovech z modelu (dřív rozpočítané podle délky textu v úseku)
+/* Časy slov přímo z modelu (return_timestamps: 'word'). Změřeno na hodině rozhovorů proti faster-whisper large-v3: medián chyby
+ * začátku slova 70 ms místo 258 ms při rozpočítání podle délky textu. Slova pak nenesou approx a brána čistého střihu smí
+ * i kratší pauzu, která sedí na mezeru mezi slovy. window.__pzWordTs = false vrátí rozpočítání (testy, porovnání). */
+const wordTs = () => !(typeof window !== 'undefined' && window.__pzWordTs === false);
 const keyOf = (f, lang) => `${f.name}|${f.size}|${f.lastModified}|${lang}`;
 const sigOf = (f) => `${f.name}|${f.size}|${f.lastModified}`;
 /* Identita podle OBSAHU (velikost + otisk začátku, středu a konce souboru): stejné video pod jiným jménem
@@ -223,15 +227,18 @@ function dropHallucinations(words) {
 /* ---------- věty ---------- */
 function toWords(res, offset, maxEnd) {
   const words = [];
-  if (res.words) {
+  // časy po slovech jen když je model vrátil u všech slov kousku; jinak se kousek rozpočítá podle délky (approx)
+  const timed = !!res.words && res.chunks.length > 0 && res.chunks.every((c) => c.ts && c.ts[0] != null && c.ts[1] != null && c.ts[1] >= c.ts[0]);
+  if (timed) {
     for (const c of res.chunks) {
       const w = String(c.text || '').trim();
       if (!w) continue;
-      const s = (c.ts[0] != null ? c.ts[0] : 0) + offset;
-      const e = (c.ts[1] != null ? c.ts[1] : c.ts[0] + 0.3) + offset;
+      let s = c.ts[0] + offset, e = c.ts[1] + offset;
+      if (maxEnd != null) { s = Math.min(s, maxEnd - 0.05); e = Math.min(e, maxEnd); }
       words.push({ w, s, e: Math.max(e, s + 0.05) });
     }
   } else {
+    if (res.words) res = { chunks: res.chunks.length ? [{ text: res.chunks.map((c) => c.text).join(''), ts: [0, null] }] : [] };
     // jen časy úseků: slova rozpočítat podle délky
     for (const c of res.chunks) {
       const parts = String(c.text || '').trim().split(/\s+/).filter(Boolean);
@@ -404,11 +411,11 @@ async function transcribeNow(file, opts = {}, onProgress) {
         // kousky okna rozdělit mezi souběžná vlákna (střídavě), výsledky složit podle pořadí
         const parts = Array.from({ length: N }, (_, k) => audios.map((a, i) => i).filter((i) => i % N === k));
         poolDone.length = 0; poolTotal = audios.length;
-        const rs = await Promise.all(parts.map((idx, k) => idx.length ? askOn(k, { type: 'run', model, device: dev, threads, language: LANGS[lang] || lang || null, audios: idx.map((i) => audios[i]) }, idx.map((i) => audios[i].buffer)) : null));
-        rs.forEach((r, k) => { if (!r) return; r.outs.forEach((o, j) => { const i = parts[k][j]; for (const w of toWords({ words: false, chunks: o.chunks }, starts[i], ends[i])) words.push(w); }); });
+        const rs = await Promise.all(parts.map((idx, k) => idx.length ? askOn(k, { type: 'run', words: wordTs(), model, device: dev, threads, language: LANGS[lang] || lang || null, audios: idx.map((i) => audios[i]) }, idx.map((i) => audios[i].buffer)) : null));
+        rs.forEach((r, k) => { if (!r) return; r.outs.forEach((o, j) => { const i = parts[k][j]; for (const w of toWords({ words: wordTs(), chunks: o.chunks }, starts[i], ends[i])) words.push(w); }); });
       } else {
-        const res = await ask({ type: 'run', model, device: dev, dtype, language: LANGS[lang] || lang || null, audios }, audios.map((a) => a.buffer));
-        res.outs.forEach((o, i) => { for (const w of toWords({ words: false, chunks: o.chunks }, starts[i], ends[i])) words.push(w); });
+        const res = await ask({ type: 'run', words: wordTs(), model, device: dev, dtype, language: LANGS[lang] || lang || null, audios }, audios.map((a) => a.buffer));
+        res.outs.forEach((o, i) => { for (const w of toWords({ words: wordTs(), chunks: o.chunks }, starts[i], ends[i])) words.push(w); });
       }
       // díry: řeč podle zvuku, ale > 3 s bez slova (report-3: přesný přepis vynechal úvod 25 s) → znovu v kratších kouscích (≤ 12 s)
       try {
@@ -421,10 +428,10 @@ async function transcribeNow(file, opts = {}, onProgress) {
           pieces.push(h.e);
           const auds = [], st = [], en = [];
           for (let i = 0; i < pieces.length - 1; i++) { auds.push(new Float32Array(x.subarray(Math.round((pieces[i] - t0) * 16000), Math.round((pieces[i + 1] - t0) * 16000)))); st.push(pieces[i]); en.push(pieces[i + 1]); }
-          const rr = N > 1 ? await askOn(0, { type: 'run', model, device: dev, threads, language: LANGS[lang] || lang || null, audios: auds }, auds.map((a) => a.buffer))
-            : await ask({ type: 'run', model, device: dev, dtype, language: LANGS[lang] || lang || null, audios: auds }, auds.map((a) => a.buffer));
+          const rr = N > 1 ? await askOn(0, { type: 'run', words: wordTs(), model, device: dev, threads, language: LANGS[lang] || lang || null, audios: auds }, auds.map((a) => a.buffer))
+            : await ask({ type: 'run', words: wordTs(), model, device: dev, dtype, language: LANGS[lang] || lang || null, audios: auds }, auds.map((a) => a.buffer));
           const neu = [];
-          rr.outs.forEach((o, i) => { for (const w of toWords({ words: false, chunks: o.chunks }, st[i], en[i])) neu.push(w); });
+          rr.outs.forEach((o, i) => { for (const w of toWords({ words: wordTs(), chunks: o.chunks }, st[i], en[i])) neu.push(w); });
           if (neu.length) {
             // slova v díře (včetně nesmyslně dlouhého „slova“) nahradit novými
             for (let k = words.length - 1; k >= 0; k--) { const m = (words[k].s + words[k].e) / 2; if (m >= h.s && m < h.e) words.splice(k, 1); }
@@ -518,13 +525,28 @@ function quietAt(x, x0, t, thr) {
   return w !== null || rmsWin(x, x0, t - 0.03, 0.03) !== null || rmsWin(x, x0, t + 0.03, 0.03) !== null;
 }
 /** Délka souvislého ticha (20ms okna po 5 ms ≤ thr) obsahujícího t, v s; 0 = v t je řeč. Okraj dat ticho ukončí. */
-function silenceAt(x, x0, t, thr) {
+function silenceAt(x, x0, t, thr) { const sp = silenceSpan(x, x0, t, thr); return sp ? sp[1] - sp[0] : 0; }
+/** Rozsah [a, b] téhož ticha (viz silenceAt), nebo null, je-li v t řeč. */
+function silenceSpan(x, x0, t, thr) {
   const q = (u) => { const v = rmsWin(x, x0, u, 0.02); return v !== null && v <= thr; };
-  if (!q(t)) return 0;
+  if (!q(t)) return null;
   let a = t, b = t;
   while (a > t - 1.5 && q(a - 0.005)) a -= 0.005;
   while (b < t + 1.5 && q(b + 0.005)) b += 0.005;
-  return b - a + 0.02;
+  return [a - 0.01, b + 0.01];
+}
+/** Leží ticho [a, b] na mezeře mezi slovy přepisu W (±gapSlack)? Stejné měřítko jako brána (analyzeBoundary, onGap). */
+function onWordGap(W, a, b) {
+  const n = W.length;
+  if (!n) return false;
+  let lo = 0, hi = n - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (W[m].e < a - 1) lo = m + 1; else hi = m; }
+  for (let k = Math.max(-1, lo - 2); k < n; k++) {
+    const g0 = k < 0 ? 0 : W[k].e, g1 = k >= n - 1 ? Infinity : Math.max(g0, W[k + 1].s);
+    if (g0 - CM.gapSlack > b) break;
+    if (b >= g0 - CM.gapSlack && a <= g1 + CM.gapSlack) return true;
+  }
+  return false;
 }
 /** Čistý bod střihu = quietAt (viz výš) A ticho kolem bodu trvá aspoň minSil s (výchozí surePause 150 ms; hluboký propad sám
  *  nestačí – závěr souhlásky uvnitř slova je taky hluboký propad). minSil ≤ 0,06 = jen quietAt (přesné časy slov, sedí na mezeru). */
@@ -759,17 +781,20 @@ async function nearestClean(map, W, side, idx, o = {}) {
 /** Změří bod střihu t0 ve zdroji: { t, db (30ms okno vůči řeči), clean (v tichu ≥ surePause = 150 ms, ≥ 15 dB pod řečí), measurable,
  *  silence/silMs (délka ticha kolem bodu), state }.
  *  Nelze-li měřit (ticho, stálý hluk, hudba), je clean null. Sdílí ověření hotové sekvence (sequenceCuts). */
-async function cutCheck(file, t0) {
+async function cutCheck(file, t0, W) {
   const x0 = Math.max(0, t0 - CM.margin), x = await meter16k(file, x0, t0 + CM.margin);
   const L = localLevel(x, x0, t0 - CM.ctx, t0 + CM.ctx);
   const here = rmsWin(x, x0, t0, 0.03);
   const ok = measurable(L);
   const thr = ok ? L.lvl * Math.pow(10, -15 / 20) : 0;
   const sil = ok ? silenceAt(x, x0, t0, thr) : 0;
-  const clean = ok ? cleanAt(x, x0, t0, thr) : null;
+  let clean = ok ? cleanAt(x, x0, t0, thr) : null;
+  // přesné časy slov (W): krátká pauza (≥ 60 ms) na mezeře mezi slovy přepisu je čistá – stejně ji přijímá brána
+  let onGap = false;
+  if (ok && !clean && W && quietAt(x, x0, t0, thr)) { const sp = silenceSpan(x, x0, t0, thr); onGap = !!sp && onWordGap(W, sp[0], sp[1]); if (onGap) clean = true; }
   // state: 'clean' | 'speech' (v bodě je řeč) | 'short' (ticho je kratší než surePause – nejde poznat od souhlásky uvnitř slova) | null
   const state = !ok ? null : clean ? 'clean' : quietAt(x, x0, t0, thr) ? 'short' : 'speech';
-  return { t: t0, db: L && here !== null && L.lvl > 0 ? dbOf(here, L.lvl) : null, clean, measurable: ok, silence: sil, silMs: Math.round(sil * 1000), state };
+  return { t: t0, db: L && here !== null && L.lvl > 0 ? dbOf(here, L.lvl) : null, clean, measurable: ok, silence: sil, silMs: Math.round(sil * 1000), state, onGap };
 }
 /** Bod střihu z ručního času (build_sequence): je-li čistý (po zaokrouhlení na snímek), zůstane; jinak nejbližší čistý bod
  *  v pauze do ±radius s. → { status: 'clean' | 'moved' | 'unclean' | 'unmeasured', t, state ('speech' | 'short'), silMs (jen u unclean) }. dir −1 = In, +1 = Out. */
@@ -814,7 +839,9 @@ async function sequenceCuts(s, D) {
     if (!m || !m.hasAudio) return;
     const srcTime = side === 'in' ? c.in : c.out;
     let r = null;
-    try { r = await cutCheck(D.fileOf(m), srcTime); } catch (e) { /* bez zvuku */ }
+    let W = null; // přepis s přesnými časy slov (ne approx): ověření pak měří stejně jako brána
+    try { const t = D.wordsOf ? D.wordsOf(m) : forMedia(m); const ws = t && (t.words || t); if (ws && ws.length && !ws.some((w) => w.approx)) W = ws; } catch (e) { /* bez přepisu */ }
+    try { r = await cutCheck(D.fileOf(m), srcTime, W); } catch (e) { /* bez zvuku */ }
     out.push({ seqTime: side === 'in' ? c.start : D.clipEnd(c), side, mediaId: c.mediaId, srcTime, db: r ? r.db : null, clean: r ? r.clean : null, measurable: !!(r && r.measurable), state: r ? r.state : null, silMs: r ? r.silMs : null });
   };
   for (let n = 0; n < run.length; n++) {
@@ -1214,9 +1241,9 @@ async function transcribeRange(file, a, b, opts = {}, onProgress) {
     for (let i = 0; i < cuts.length - 1; i++) { audios.push(new Float32Array(x.subarray(Math.round((cuts[i] - a) * 16000), Math.round((cuts[i + 1] - a) * 16000)))); st.push(cuts[i]); en.push(cuts[i + 1]); }
     onStep = (s1) => onProgress && onProgress(Math.min(0.99, s1.done / s1.total), `${Math.round(s1.done / s1.total * 100)} %`);
     onProgress && onProgress(0.01, '1 %');
-    const res = await ask({ type: 'run', model, device: dev, language: LANGS[lang] || lang || null, audios }, audios.map((q) => q.buffer));
+    const res = await ask({ type: 'run', words: wordTs(), model, device: dev, language: LANGS[lang] || lang || null, audios }, audios.map((q) => q.buffer));
     const words = [];
-    res.outs.forEach((o, i) => { for (const w of toWords({ words: false, chunks: o.chunks }, st[i], en[i])) words.push(w); });
+    res.outs.forEach((o, i) => { for (const w of toWords({ words: wordTs(), chunks: o.chunks }, st[i], en[i])) words.push(w); });
     const clean = dropHallucinations(dedupe(words.sort((p, q) => p.s - q.s))).words;
     onProgress && onProgress(1, '100 %');
     return clean;
@@ -1467,4 +1494,4 @@ function edgeWord(W, x, x0, thr, u, isIn) {
   return -1;
 }
 
-module.exports = { pauseAfter, setDesktop, prefetch, prefetchState, onPrefetch, modelStored, transcribeRange, hallucinated, dropHallucinations, edgeIn, edgeOut, clipCaptionWords, findHoles, levelOf, dropEdgeFragments, matchSpan, applyFixes, clipWords, pauseNear, tightenIn, tightenOut, speechAlign, speechLevel, rmsWin, partialForMedia, savedPartial, stop, isStopped, contentId, transcribe, cutBounds, cutMap, surePauses, nearestClean, cutCheck, snapRawCut, nearestCleanCut, sequenceCuts, speechDb, forMedia, loadForMedia, textOf, sentences, MODELS, LANGS, audio16k, device };
+module.exports = { toWords, pauseAfter, setDesktop, prefetch, prefetchState, onPrefetch, modelStored, transcribeRange, hallucinated, dropHallucinations, edgeIn, edgeOut, clipCaptionWords, findHoles, levelOf, dropEdgeFragments, matchSpan, applyFixes, clipWords, pauseNear, tightenIn, tightenOut, speechAlign, speechLevel, rmsWin, partialForMedia, savedPartial, stop, isStopped, contentId, transcribe, cutBounds, cutMap, surePauses, nearestClean, cutCheck, snapRawCut, nearestCleanCut, sequenceCuts, speechDb, forMedia, loadForMedia, textOf, sentences, MODELS, LANGS, audio16k, device };

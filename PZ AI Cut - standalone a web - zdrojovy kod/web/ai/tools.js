@@ -274,7 +274,7 @@ function createTools(ctx) {
       app().timeline.zoomFit();
       const ver = unverified ? '\n⚠ The audio of this file could not be analysed – the cuts are NOT verified (they come from the transcript times, about ±0.2 s).' : await verifyLine(res.sequenceID);
       return `Created sequence "${res.name}" – ${fmt(res.duration)} s, ${res.segments} cut(s)${a.format ? ', format ' + a.format : ''}${fmtInfo}${capInfo}.`
-        + (moved.length ? '\nEdges moved to keep every cut in a pause (the quoted words are what the transcript places at that pause; web word times are approximate, about ±0.2 s):\n- ' + moved.join('\n- ') : '')
+        + (moved.length ? '\nEdges moved to keep every cut in a pause (the quoted words are what the transcript places at that pause; transcript word times can be off by about 0.1–0.2 s):\n- ' + moved.join('\n- ') : '')
         + ver
         + (warnings.length ? '\nWarnings:\n- ' + warnings.join('\n- ') : '');
     },

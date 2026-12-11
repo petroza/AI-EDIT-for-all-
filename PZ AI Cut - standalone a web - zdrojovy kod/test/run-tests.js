@@ -626,6 +626,30 @@ function seqWith(...ranges) {
         assert.strictEqual(B.ok, want, `mezera ${k}: ok=${B.ok} (${B.why}), čekáno ${want}`);
       }
     });
+    await t('toWords: časy po slovech z modelu se převezmou (bez approx, oříznuté na kousek); chybí-li čas, kousek se rozpočítá (approx)', async () => {
+      const chunks = [{ text: ' Dobrý', ts: [0.2, 0.5] }, { text: ' den,', ts: [0.5, 0.9] }, { text: ' vítejte.', ts: [1.4, 30.4] }];
+      const w = CT.toWords({ words: true, chunks }, 100, 129);
+      assert.deepStrictEqual(w.map((x) => x.w), ['Dobrý', 'den,', 'vítejte.']);
+      assert.ok(w.every((x) => !x.approx), 'časy z modelu nejsou přibližné');
+      assert.ok(Math.abs(w[0].s - 100.2) < 1e-9 && Math.abs(w[1].e - 100.9) < 1e-9, JSON.stringify(w));
+      assert.ok(w[2].e <= 129 + 1e-9, 'konec slova nepřesáhne konec kousku: ' + w[2].e);
+      const bad = CT.toWords({ words: true, chunks: [{ text: ' Dobrý', ts: [0.2, 0.5] }, { text: ' den.', ts: [0.5, null] }] }, 100, 104);
+      assert.deepStrictEqual(bad.map((x) => x.w), ['Dobrý', 'den.']);
+      assert.ok(bad.every((x) => x.approx) && bad[0].s >= 100 && bad[1].e <= 104, 'bez časů slov přibližně v rozsahu kousku: ' + JSON.stringify(bad));
+      assert.deepStrictEqual(CT.toWords({ words: true, chunks: [] }, 0, 10), []);
+    });
+    await t('cutCheck: krátká pauza (100 ms) je bez přepisu „short“, s přesnými časy slov na mezeře přepisu čistá, s posunutými časy ne', async () => {
+      const S = synth([{ w: 'a.', d: 0.5, gap: 0.4 }, { w: 'b', d: 0.5, gap: 0.1 }, { w: 'c.', d: 0.5, gap: 0.4 }, { w: 'd.', d: 0.5, gap: 0 }]);
+      const file = { pcm16k: S.pcm, name: 'syn' };
+      const mid = (S.quiet[1][0] + S.quiet[1][1]) / 2;
+      const r0 = await CT.cutCheck(file, mid);
+      assert.strictEqual(r0.state, 'short', JSON.stringify(r0));
+      const r1 = await CT.cutCheck(file, mid, S.words);
+      assert.ok(r1.clean === true && r1.state === 'clean' && r1.onGap === true, JSON.stringify(r1));
+      const off = S.words.map((w) => ({ w: w.w, s: w.s + 0.25, e: w.e + 0.25 }));
+      const r2 = await CT.cutCheck(file, mid, off);
+      assert.strictEqual(r2.state, 'short', 'mezera přepisu jinde → krátké ticho nestačí: ' + JSON.stringify(r2));
+    });
     await t('cutMap: slabá sykavka na kraji slova (jen výšky, ~25 dB pod řečí) není ticho – řez jí neprochází a pauzu neprodlužuje', async () => {
       const gaps = [0.4, 0.22, 0.42, 0.4, 0];
       const S = synth(gaps.map((g, i) => ({ w: 's' + i + '.', d: 0.5, gap: g })));

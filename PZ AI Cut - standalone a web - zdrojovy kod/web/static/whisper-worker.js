@@ -120,10 +120,11 @@ self.onmessage = async (e) => {
     }
     if (m.type === 'run') {
       await load(m.model, m.device, m.dtype, m.threads);
-      const opts = { task: 'transcribe', return_timestamps: true };
+      // m.words: časy po slovech (křížová pozornost modelu, DTW) – přesnější hranice slov pro čistý střih; jinak jen časy úseků
+      const opts = { task: 'transcribe', return_timestamps: m.words ? 'word' : true };
       if (m.language) opts.language = m.language;
       const outs = [];
-      const batch = m.device === 'webgpu' ? 4 : 1;
+      const batch = m.device === 'webgpu' && !m.words ? 4 : 1; // časy po slovech se počítají po jednom kousku
       for (let i = 0; i < m.audios.length; i += batch) {
         const part = m.audios.slice(i, i + batch);
         let r = await asr(part.length === 1 ? part[0] : part, opts);
